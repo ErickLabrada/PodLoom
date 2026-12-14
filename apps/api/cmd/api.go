@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"time"
 
+	authHandler "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/infrastructure"
+
 	"github.com/ErickLabrada/PodLoom/apps/api/internal/common/infrastructure"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -73,6 +75,8 @@ func (app *application) healthCheckHandler(w http.ResponseWriter, r *http.Reques
 func (app *application) mountServices(r *chi.Mux) error {
 
 	r.Get("/health", app.healthCheckHandler)
+
+	r.Mount(authHandler.Register(app.container))
 
 	return nil
 }
