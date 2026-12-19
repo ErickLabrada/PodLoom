@@ -1,6 +1,6 @@
 package auth
 
 type LoginRequest struct {
-	Username string
+	Email    string
 	Password string
 }

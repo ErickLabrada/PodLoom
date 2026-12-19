@@ -4,6 +4,7 @@
   "packageManager": "pnpm@10.33.2",
   "scripts": {
     "dev": "pnpm --filter podloom-web dev",
-    "build": "pnpm --filter podloom-web build"
+    "build": "pnpm --filter podloom-web build",
+    "test": "pnpm --filter podloom-web test"
   }
 }

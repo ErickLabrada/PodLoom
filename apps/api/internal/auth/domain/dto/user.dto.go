@@ -1,6 +1,13 @@
 package auth
 
 type UserDto struct {
-	Username string
-	Password string
+	ID                string
+	Username          string
+	Email             string
+	Password          string
+	Names             string
+	LastNames         string
+	ProfilePictureUrl string
+	Roles             []Role
+	Permissions       []Permission
 }

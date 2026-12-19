@@ -7,5 +7,7 @@ import (
 )
 
 type AuthRepository interface {
-	GetUser(ctx context.Context, username string) (*dtos.UserDto, error)
+	GetUserByEmail(ctx context.Context, email string) (*dtos.UserDto, error)
+	GetUser(ctx context.Context, id string) (*dtos.UserDto, error)
+	GetRole(ctx context.Context, id string) (*dtos.Role, error)
 }

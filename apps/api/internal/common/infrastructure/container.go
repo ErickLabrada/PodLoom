@@ -4,12 +4,17 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	interfaces "github.com/ErickLabrada/PodLoom/apps/api/internal/common/application/interfaces"
+	repository "github.com/ErickLabrada/PodLoom/apps/api/internal/common/infrastructure/persistance"
 )
 
 type Container struct {
 	Db     *pgxpool.Pool
+	Cache  interfaces.CacheRepository
 	Config config
 }
 
@@ -19,14 +24,34 @@ func NewContainer(ctx context.Context) (*Container, error) {
 	if dbURL == "" {
 		return nil, fmt.Errorf("DB_URL is required")
 	}
+	redisURL := os.Getenv("REDIS_URL")
+	if redisURL == "" {
+		return nil, fmt.Errorf("REDIS_URL is required")
+	}
 	jwtSecret := getEnv("JWT_SECRET_KEY", "dev-secret-change-me")
+
+	accessTTL, err := getDuration("ACCESS_TOKEN_TTL", 15*time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	refreshTTL, err := getDuration("REFRESH_TOKEN_TTL", 7*24*time.Hour)
+	if err != nil {
+		return nil, err
+	}
+	permissionGrace, err := getDuration("PERMISSION_CACHE_GRACE", time.Minute)
+	if err != nil {
+		return nil, err
+	}
 
 	cfg := config{
 		Addr: ":" + appPort,
 		Db: dbconfig{
 			dsn: dbURL,
 		},
-		JwtSecret: jwtSecret,
+		JwtSecret:            jwtSecret,
+		AccessTokenTTL:       accessTTL,
+		RefreshTokenTTL:      refreshTTL,
+		PermissionCacheGrace: permissionGrace,
 	}
 
 	pool, err := pgxpool.New(ctx, cfg.Db.dsn)
@@ -35,12 +60,20 @@ func NewContainer(ctx context.Context) (*Container, error) {
 	}
 
 	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
 		return nil, fmt.Errorf("failed to connect to database: %w", err)
+	}
+
+	cache, err := repository.NewCacheRepository(ctx, redisURL)
+	if err != nil {
+		pool.Close()
+		return nil, err
 	}
 
 	return &Container{
 		Config: cfg,
 		Db:     pool,
+		Cache:  cache,
 	}, nil
 }
 
@@ -52,12 +85,19 @@ func (c *Container) Close() {
 	if c.Db != nil {
 		c.Db.Close()
 	}
+
+	if c.Cache != nil {
+		_ = c.Cache.Close()
+	}
 }
 
 type config struct {
-	Addr      string
-	Db        dbconfig
-	JwtSecret string
+	Addr                 string
+	Db                   dbconfig
+	JwtSecret            string
+	AccessTokenTTL       time.Duration
+	RefreshTokenTTL      time.Duration
+	PermissionCacheGrace time.Duration
 }
 
 type dbconfig struct {
@@ -69,4 +109,16 @@ func getEnv(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func getDuration(key string, fallback time.Duration) (time.Duration, error) {
+	value, ok := os.LookupEnv(key)
+	if !ok || value == "" {
+		return fallback, nil
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("%s must be a positive duration such as 15m or 168h", key)
+	}
+	return d, nil
 }

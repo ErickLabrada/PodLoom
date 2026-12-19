@@ -68,6 +68,12 @@ func (app *application) healthCheckHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	if err := app.container.Cache.Ping(ctx); err != nil {
+		fmt.Print("healthcheck failed")
+		http.Error(w, "cache unreachable", http.StatusServiceUnavailable)
+		return
+	}
+
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("OK"))
 }

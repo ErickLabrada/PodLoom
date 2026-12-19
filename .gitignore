@@ -31,7 +31,7 @@ go.work.sum
 .env.*
 !.env.example
 
-# Vue / Node
+# Node
 node_modules/
 dist/
 .vite/
@@ -46,3 +46,10 @@ pnpm-debug.log*
 # .vscode/
 
 DEVELOPMENT.md
+!DEVELOPMENT.md
+
+CLAUDE.md
+CREDITS.md
+DEVELOPMENT.md
+
+.claude

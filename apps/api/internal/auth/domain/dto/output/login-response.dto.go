@@ -1,12 +1,17 @@
 package auth
 
+import (
+	commonDtos "github.com/ErickLabrada/PodLoom/apps/api/internal/common/domain/dto"
+)
+
 type LoginResponse struct {
-	Success bool
-	Msg     string
-	Data    LoginData
+	commonDtos.BaseResponse
+	Data LoginData
 }
 
 type LoginData struct {
 	AccessToken string
+	UserID      string
 	Username    string
+	Roles       []string
 }

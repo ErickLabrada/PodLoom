@@ -13,8 +13,11 @@ import (
 func Register(c *infrastructure.Container) (string, http.Handler) {
 	r := chi.NewRouter()
 	repo := repository.NewRepository(c.Db)
-	svc := service.NewService(c.Config.JwtSecret, repo)
+	cache := repository.NewCacheRepository(c.Cache)
+	svc := service.NewService(c.Config.JwtSecret, c.Config.AccessTokenTTL, c.Config.RefreshTokenTTL, c.Config.PermissionCacheGrace, repo, cache)
 	h := handler.NewHandler(svc)
 	r.Post("/login", h.Login)
+	r.Post("/refresh", h.Refresh)
+	r.With(handler.RequireAuth(svc)).Post("/logout", h.Logout)
 	return "/auth", r
 }
