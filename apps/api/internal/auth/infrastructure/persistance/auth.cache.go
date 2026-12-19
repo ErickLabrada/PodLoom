@@ -70,6 +70,10 @@ func (c *CacheRepository) GetRole(ctx context.Context, id string) (*dtos.Role, b
 	return &role, true, nil
 }
 
+func (c *CacheRepository) DeleteRole(ctx context.Context, id string) error {
+	return c.cache.Delete(ctx, rolePrefix+id)
+}
+
 func (c *CacheRepository) setJSON(ctx context.Context, key string, value any, ttl time.Duration) error {
 	data, err := json.Marshal(value)
 	if err != nil {

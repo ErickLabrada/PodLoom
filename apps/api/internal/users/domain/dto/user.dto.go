@@ -14,6 +14,7 @@ type UserDto struct {
 	ProfilePictureKey  string
 	ProfilePictureUrl  string
 	MustChangePassword bool
-	Roles              []string
+	Roles              []RoleRefDto
+	Permissions        []GrantDto
 	CreatedAt          time.Time
 }

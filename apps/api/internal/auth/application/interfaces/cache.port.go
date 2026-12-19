@@ -15,4 +15,5 @@ type CacheRepository interface {
 	DeleteUserAccess(ctx context.Context, userID string) error
 	SetRole(ctx context.Context, role dtos.Role) error
 	GetRole(ctx context.Context, id string) (*dtos.Role, bool, error)
+	DeleteRole(ctx context.Context, id string) error
 }

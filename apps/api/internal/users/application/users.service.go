@@ -13,6 +13,7 @@ import (
 	"net/mail"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -26,6 +27,9 @@ import (
 
 const (
 	MaxAvatarBytes = 2 << 20
+
+	// The system role (see the roles module).
+	adminRoleName = "Admin"
 
 	defaultPageSize = 50
 	maxPageSize     = 100
@@ -59,6 +63,7 @@ type Service struct {
 	storage    commonInterfaces.StorageRepository
 	cache      interfaces.CacheRepository
 	hashCost   int
+	now        func() time.Time
 }
 
 func NewService(repository interfaces.UsersRepository, storage commonInterfaces.StorageRepository, cache interfaces.CacheRepository) interfaces.UsersInterface {
@@ -67,6 +72,7 @@ func NewService(repository interfaces.UsersRepository, storage commonInterfaces.
 		storage:    storage,
 		cache:      cache,
 		hashCost:   bcrypt.DefaultCost,
+		now:        time.Now,
 	}
 }
 
@@ -265,6 +271,137 @@ func (s *Service) DeleteAvatar(ctx context.Context, req input.DeleteAvatarReques
 	user.ProfilePictureKey = ""
 	s.present(user)
 	return user, nil
+}
+
+// Replaces the user's roles. Admins can't take the Admin role off their own
+// account, so there is always someone left who can manage access.
+func (s *Service) SetUserRoles(ctx context.Context, req input.SetUserRolesRequest) (*dtos.UserDto, error) {
+	roleIDs, err := uniqueIDs(req.RoleIDs, ErrUnknownRole)
+	if err != nil {
+		return nil, err
+	}
+	roles := []dtos.RoleRefDto{}
+	if len(roleIDs) > 0 {
+		if roles, err = s.repository.FindRoles(ctx, roleIDs); err != nil {
+			return nil, err
+		}
+		if len(roles) != len(roleIDs) {
+			return nil, ErrUnknownRole
+		}
+	}
+
+	user, err := s.user(ctx, req.ID)
+	if err != nil {
+		return nil, err
+	}
+	if req.ID == req.ActorID && hasRole(user.Roles, adminRoleName) && !hasRole(roles, adminRoleName) {
+		return nil, ErrCannotRemoveOwnAdmin
+	}
+
+	if err := s.repository.SetUserRoles(ctx, user.ID, roleIDs); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if err := s.cache.DeleteUserAccess(ctx, user.ID); err != nil {
+		return nil, fmt.Errorf("clearing cached access: %w", err)
+	}
+	return s.GetUser(ctx, input.GetUserRequest{ID: user.ID})
+}
+
+func (s *Service) ListUserPermissions(ctx context.Context, req input.ListUserPermissionsRequest) ([]dtos.GrantDto, error) {
+	if !uuidPattern.MatchString(req.ID) {
+		return nil, ErrUserNotFound
+	}
+	grants, err := s.repository.ListGrants(ctx, req.ID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if grants == nil {
+		grants = []dtos.GrantDto{}
+	}
+	return grants, nil
+}
+
+// Personal permissions are always temporary: the expiry is required and must
+// be in the future. Granting one the user already has moves its expiry.
+func (s *Service) GrantUserPermission(ctx context.Context, req input.GrantUserPermissionRequest) ([]dtos.GrantDto, error) {
+	if req.ExpiresAt.IsZero() || !req.ExpiresAt.After(s.now()) {
+		return nil, fmt.Errorf("%w: the expiry must be in the future", ErrInvalidInput)
+	}
+	permissionID, err := s.permissionID(ctx, req.PermissionID)
+	if err != nil {
+		return nil, err
+	}
+	user, err := s.user(ctx, req.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := s.repository.UpsertGrant(ctx, user.ID, permissionID, req.ExpiresAt.UTC()); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if err := s.cache.DeleteUserAccess(ctx, user.ID); err != nil {
+		return nil, fmt.Errorf("clearing cached access: %w", err)
+	}
+	return s.ListUserPermissions(ctx, input.ListUserPermissionsRequest{ID: user.ID})
+}
+
+func (s *Service) RevokeUserPermission(ctx context.Context, req input.RevokeUserPermissionRequest) ([]dtos.GrantDto, error) {
+	permissionID := strings.ToLower(strings.TrimSpace(req.PermissionID))
+	if !uuidPattern.MatchString(permissionID) {
+		return nil, ErrUnknownPermission
+	}
+	user, err := s.user(ctx, req.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := s.repository.DeleteGrant(ctx, user.ID, permissionID); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if err := s.cache.DeleteUserAccess(ctx, user.ID); err != nil {
+		return nil, fmt.Errorf("clearing cached access: %w", err)
+	}
+	return s.ListUserPermissions(ctx, input.ListUserPermissionsRequest{ID: user.ID})
+}
+
+func (s *Service) permissionID(ctx context.Context, id string) (string, error) {
+	id = strings.ToLower(strings.TrimSpace(id))
+	if !uuidPattern.MatchString(id) {
+		return "", ErrUnknownPermission
+	}
+	exists, err := s.repository.PermissionExists(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if !exists {
+		return "", ErrUnknownPermission
+	}
+	return id, nil
+}
+
+func uniqueIDs(ids []string, invalid error) ([]string, error) {
+	unique := []string{}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		id = strings.ToLower(strings.TrimSpace(id))
+		if !uuidPattern.MatchString(id) {
+			return nil, invalid
+		}
+		if !seen[id] {
+			seen[id] = true
+			unique = append(unique, id)
+		}
+	}
+	return unique, nil
+}
+
+func hasRole(roles []dtos.RoleRefDto, name string) bool {
+	for _, r := range roles {
+		if r.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) user(ctx context.Context, id string) (*dtos.UserDto, error) {

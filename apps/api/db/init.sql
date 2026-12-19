@@ -16,9 +16,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS users_email_key ON users (lower(email));
 
 CREATE TABLE IF NOT EXISTS roles (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    name TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT ''
 );
+
+-- Role names are unique ignoring case ("Dev" and "dev" are the same role).
+CREATE UNIQUE INDEX IF NOT EXISTS roles_name_key ON roles (lower(name));
 
 CREATE TABLE IF NOT EXISTS permissions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

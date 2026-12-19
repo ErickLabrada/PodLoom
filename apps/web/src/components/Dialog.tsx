@@ -7,11 +7,13 @@ type Props = {
   children: ReactNode
   // Blocks closing (Escape, close button) while a request is running.
   busy?: boolean
+  // Room for checklists and side-by-side fields.
+  wide?: boolean
 }
 
 // A native modal <dialog>: the browser traps focus and handles Escape.
 // Render it only while open; focus goes back to the opener when it unmounts.
-export default function Dialog({ title, onClose, children, busy = false }: Props) {
+export default function Dialog({ title, onClose, children, busy = false, wide = false }: Props) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const onCloseRef = useRef(onClose)
@@ -40,7 +42,7 @@ export default function Dialog({ title, onClose, children, busy = false }: Props
   }, [])
 
   return (
-    <dialog ref={ref} className="dialog" aria-labelledby={titleId}>
+    <dialog ref={ref} className={`dialog${wide ? ' dialog-wide' : ''}`} aria-labelledby={titleId}>
       <div className="dialog-head">
         <h2 id={titleId}>{title}</h2>
         <button type="button" className="icon-button icon-button-quiet" aria-label="Close" title="Close" onClick={onClose} disabled={busy}>

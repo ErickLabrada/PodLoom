@@ -13,7 +13,8 @@ const userData = {
   Names: 'Alice',
   LastNames: 'Liddell',
   ProfilePictureUrl: '',
-  Roles: ['Dev'],
+  Roles: [{ ID: 'r-dev', Name: 'Dev' }],
+  Permissions: [{ PermissionID: 'p-1', Name: 'roles:read', ExpiresAt: '2027-01-01T00:00:00Z' }],
   MustChangePassword: false,
   CreatedAt: '2026-12-18T00:00:00Z',
 }
@@ -26,6 +27,8 @@ const alice = {
   lastNames: 'Liddell',
   profilePictureUrl: '',
   roles: ['Dev'],
+  roleIds: ['r-dev'],
+  grants: [{ permissionId: 'p-1', name: 'roles:read', expiresAt: '2027-01-01T00:00:00Z' }],
   mustChangePassword: false,
   createdAt: '2026-12-18T00:00:00Z',
 }
@@ -182,5 +185,35 @@ describe('validateAvatar', () => {
     expect(validateAvatar(new File(['x'], 'a.gif', { type: 'image/gif' }))).toBe('Choose a PNG, JPEG or WebP image.')
     const big = new File([new Uint8Array(MAX_AVATAR_BYTES + 1)], 'a.png', { type: 'image/png' })
     expect(validateAvatar(big)).toBe('Choose an image of 2 MB or less.')
+  })
+})
+
+describe('users api: access', () => {
+  it('replaces the roles of a user', async () => {
+    const { api, fetchMock } = setup([jsonResponse(200, { Success: true, Msg: 'ok', Data: userData })])
+    expect(await api.setRoles('u-1', ['r-dev'])).toEqual(alice)
+    const { url, init } = lastCall(fetchMock)
+    expect(url).toBe(`${API_URL}/users/u-1/roles`)
+    expect(init.method).toBe('PUT')
+    expect(JSON.parse(init.body as string)).toEqual({ RoleIDs: ['r-dev'] })
+  })
+
+  it('grants a personal permission until a date, and revokes it', async () => {
+    const grants = [{ PermissionID: 'p-1', Name: 'roles:read', ExpiresAt: '2027-01-01T00:00:00Z' }]
+    const { api, fetchMock } = setup([
+      jsonResponse(200, { Success: true, Msg: 'ok', Data: grants }),
+      jsonResponse(200, { Success: true, Msg: 'ok', Data: [] }),
+    ])
+
+    expect(await api.grant('u-1', 'p-1', new Date('2027-01-01T00:00:00Z'))).toEqual(alice.grants)
+    let call = lastCall(fetchMock)
+    expect(call.url).toBe(`${API_URL}/users/u-1/permissions`)
+    expect(call.init.method).toBe('POST')
+    expect(JSON.parse(call.init.body as string)).toEqual({ PermissionID: 'p-1', ExpiresAt: '2027-01-01T00:00:00.000Z' })
+
+    expect(await api.revoke('u-1', 'p-1')).toEqual([])
+    call = lastCall(fetchMock)
+    expect(call.url).toBe(`${API_URL}/users/u-1/permissions/p-1`)
+    expect(call.init.method).toBe('DELETE')
   })
 })

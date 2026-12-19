@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	authService "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/application"
 	authDtos "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/domain/dto"
@@ -79,7 +80,8 @@ type fakeUsers struct {
 }
 
 func user(id string) *dtos.UserDto {
-	return &dtos.UserDto{ID: id, Username: "u-" + id[:4], Email: id[:4] + "@podloom.com", Password: "$2a$10$hash", Names: "N", LastNames: "L", Roles: []string{"Dev"}}
+	return &dtos.UserDto{ID: id, Username: "u-" + id[:4], Email: id[:4] + "@podloom.com", Password: "$2a$10$hash", Names: "N", LastNames: "L", Roles: []dtos.RoleRefDto{{ID: "r-dev", Name: "Dev"}},
+		Permissions: []dtos.GrantDto{{PermissionID: "p1", Name: "roles:read", ExpiresAt: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}}}
 }
 
 func (f *fakeUsers) ListUsers(_ context.Context, req input.ListUsersRequest) (*dtos.UserPageDto, error) {
@@ -106,6 +108,25 @@ func (f *fakeUsers) CreateUser(_ context.Context, req input.CreateUserRequest) (
 func (f *fakeUsers) DeleteUser(_ context.Context, req input.DeleteUserRequest) error {
 	f.last = req
 	return f.err
+}
+func (f *fakeUsers) SetUserRoles(_ context.Context, req input.SetUserRolesRequest) (*dtos.UserDto, error) {
+	f.last = req
+	if f.err != nil {
+		return nil, f.err
+	}
+	return user(req.ID), nil
+}
+func (f *fakeUsers) ListUserPermissions(_ context.Context, req input.ListUserPermissionsRequest) ([]dtos.GrantDto, error) {
+	f.last = req
+	return user(req.ID).Permissions, f.err
+}
+func (f *fakeUsers) GrantUserPermission(_ context.Context, req input.GrantUserPermissionRequest) ([]dtos.GrantDto, error) {
+	f.last = req
+	return user(req.ID).Permissions, f.err
+}
+func (f *fakeUsers) RevokeUserPermission(_ context.Context, req input.RevokeUserPermissionRequest) ([]dtos.GrantDto, error) {
+	f.last = req
+	return []dtos.GrantDto{}, f.err
 }
 func (f *fakeUsers) GetMe(_ context.Context, req input.GetMeRequest) (*dtos.UserDto, error) {
 	f.last = req
@@ -489,5 +510,81 @@ func TestUpdateMeIgnoresEmail(t *testing.T) {
 	req, ok := users.last.(input.UpdateMeRequest)
 	if !ok || req.Names == nil || req.Username != nil || req.LastNames != nil {
 		t.Fatalf("request = %+v", users.last)
+	}
+}
+
+// Access: roles and personal permissions
+
+var accessRoutes = [][2]string{
+	{"PUT", "/" + aliceID + "/roles"},
+	{"GET", "/" + aliceID + "/permissions"},
+	{"POST", "/" + aliceID + "/permissions"},
+	{"DELETE", "/" + aliceID + "/permissions/p1"},
+}
+
+func TestAccessRoutesNeedUsersUpdate(t *testing.T) {
+	h, users := newServer()
+	for _, rt := range accessRoutes {
+		if code := callJSON(h, rt[0], rt[1], "", "{}").Code; code != http.StatusUnauthorized {
+			t.Errorf("%s %s without token: %d, want 401", rt[0], rt[1], code)
+		}
+		if code := callJSON(h, rt[0], rt[1], devID, "{}").Code; code != http.StatusForbidden {
+			t.Errorf("%s %s as dev: %d, want 403", rt[0], rt[1], code)
+		}
+	}
+	if users.last != nil {
+		t.Fatalf("service was called: %+v", users.last)
+	}
+}
+
+func TestSetUserRolesPassesTheCaller(t *testing.T) {
+	h, users := newServer()
+	res := decode[output.SetUserRolesResponse](t, callJSON(h, "PUT", "/"+aliceID+"/roles", adminID, `{"ID":"x","ActorID":"y","RoleIDs":["r1","r2"]}`))
+	req, ok := users.last.(input.SetUserRolesRequest)
+	if !ok || req.ID != aliceID || req.ActorID != adminID || len(req.RoleIDs) != 2 {
+		t.Fatalf("request = %+v", users.last)
+	}
+	if len(res.Data.Roles) != 1 || res.Data.Roles[0] != (output.RoleData{ID: "r-dev", Name: "Dev"}) {
+		t.Fatalf("roles = %+v", res.Data.Roles)
+	}
+	if len(res.Data.Permissions) != 1 || res.Data.Permissions[0].Name != "roles:read" {
+		t.Fatalf("permissions = %+v", res.Data.Permissions)
+	}
+}
+
+func TestPersonalPermissionRoutes(t *testing.T) {
+	h, users := newServer()
+	list := decode[output.ListUserPermissionsResponse](t, callJSON(h, "GET", "/"+aliceID+"/permissions", adminID, ""))
+	if len(list.Data) != 1 || list.Data[0].PermissionID != "p1" || list.Data[0].ExpiresAt.Year() != 2027 {
+		t.Fatalf("list = %+v", list)
+	}
+
+	decode[output.GrantUserPermissionResponse](t, callJSON(h, "POST", "/"+aliceID+"/permissions", adminID, `{"PermissionID":"p1","ExpiresAt":"2027-02-01T10:00:00Z"}`))
+	grant, ok := users.last.(input.GrantUserPermissionRequest)
+	if !ok || grant.ID != aliceID || grant.PermissionID != "p1" || !grant.ExpiresAt.Equal(time.Date(2027, 2, 1, 10, 0, 0, 0, time.UTC)) {
+		t.Fatalf("grant request = %+v", users.last)
+	}
+
+	revoked := decode[output.RevokeUserPermissionResponse](t, callJSON(h, "DELETE", "/"+aliceID+"/permissions/p1", adminID, ""))
+	if users.last != (input.RevokeUserPermissionRequest{ID: aliceID, PermissionID: "p1"}) || revoked.Data == nil {
+		t.Fatalf("revoke request = %+v, response %+v", users.last, revoked)
+	}
+}
+
+func TestAccessErrorsMapToStatusCodes(t *testing.T) {
+	cases := []struct {
+		err  error
+		want int
+	}{
+		{service.ErrUnknownRole, http.StatusBadRequest},
+		{service.ErrUnknownPermission, http.StatusBadRequest},
+		{service.ErrCannotRemoveOwnAdmin, http.StatusConflict},
+	}
+	for _, c := range cases {
+		h, users := newServer()
+		users.err = c.err
+		if code := callJSON(h, "PUT", "/"+aliceID+"/roles", adminID, `{"RoleIDs":[]}`).Code; code != c.want {
+			t.Errorf("%v: status = %d, want %d", c.err, code, c.want)
+		}
 	}
 }

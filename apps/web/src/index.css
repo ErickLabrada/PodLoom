@@ -1110,6 +1110,209 @@ a {
   padding-top: 4px;
 }
 
+/* ---------- Roles and access ---------- */
+
+.dialog-wide {
+  width: min(560px, calc(100vw - 32px));
+}
+
+/* Long checklists scroll inside the dialog, keeping its actions in view. */
+.dialog-wide .dialog-form {
+  max-height: calc(100dvh - 96px);
+  overflow-y: auto;
+}
+
+.role-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.badge-subtle {
+  padding: 0 5px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  color: var(--color-muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.cell-muted {
+  color: var(--color-muted-foreground);
+}
+
+.cell-number {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.form-row-role {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+}
+
+.permission-picker,
+.access-section {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.permission-picker legend,
+.access-section legend,
+.access-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  width: 100%;
+  margin: 0 0 4px;
+  padding: 0;
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.permission-group {
+  border-top: 1px solid var(--color-border);
+  padding-top: 6px;
+}
+
+.check {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 26px;
+  padding: 3px 0;
+  cursor: pointer;
+}
+
+.check input {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--color-accent);
+  transform: translateY(2px);
+}
+
+.check input:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}
+
+fieldset:disabled .check {
+  cursor: default;
+}
+
+.check-group .muted-small {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.permission-group-name {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.permission-list,
+.check-list,
+.grant-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.permission-list {
+  padding-left: 22px;
+}
+
+.permission-list .check {
+  flex-wrap: wrap;
+  column-gap: 8px;
+  row-gap: 0;
+}
+
+.permission-name {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+
+.check-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+}
+
+.access-form {
+  gap: 16px;
+}
+
+.access-section + .access-section {
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border);
+}
+
+.access-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.access-actions .notice {
+  margin: 0 auto 0 0;
+}
+
+.grant-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 28px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.grant-list li .link-button {
+  margin-left: auto;
+}
+
+.link-button-danger {
+  color: var(--color-destructive);
+}
+
+.link-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+  text-decoration: none;
+}
+
+.grant-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+select.input {
+  padding-right: 6px;
+}
+
+@media (max-width: 560px) {
+  .form-row-role,
+  .grant-form {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ---------- Profile ---------- */
 
 /* Settings layout: a title column beside the controls, one row per

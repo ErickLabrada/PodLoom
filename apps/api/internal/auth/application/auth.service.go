@@ -172,6 +172,10 @@ func (s *Service) HasPermissions(ctx context.Context, userID string, permissions
 
 	for _, roleID := range access.Roles {
 		role, err := s.role(ctx, roleID)
+		// Deleted after the user's access was cached: it grants nothing.
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
 		if err != nil {
 			return false, err
 		}

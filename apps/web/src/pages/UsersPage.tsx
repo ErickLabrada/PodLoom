@@ -1,18 +1,23 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { ApiError, type CreatedUser, type NewUser, type User, type UsersApi } from '../api/users'
+import { groupPermissions, type Permission, type Role, type RolesApi } from '../api/roles'
+import { ApiError, type CreatedUser, type Grant, type NewUser, type User, type UsersApi } from '../api/users'
 import Avatar from '../components/Avatar'
 import Dialog from '../components/Dialog'
+import DiscardChangesDialog from '../components/DiscardChangesDialog'
 import Field from '../components/Field'
-import { CheckIcon, CopyIcon, PlusIcon, SearchIcon, TrashIcon, UsersIcon } from '../components/icons'
+import { useUnsavedChanges } from '../hooks/useUnsavedChanges'
+import { CheckIcon, CopyIcon, KeyRoundIcon, PlusIcon, SearchIcon, TrashIcon, UsersIcon } from '../components/icons'
 import { emailError, hasErrors, requiredError, usernameError } from '../validation'
 
 type Props = {
-  api: Pick<UsersApi, 'list' | 'create' | 'remove'>
+  api: Pick<UsersApi, 'list' | 'create' | 'remove' | 'setRoles' | 'grant' | 'revoke'>
+  // Roles and permissions to pick from in the Access dialog.
+  rolesApi: Pick<RolesApi, 'list' | 'permissions'>
   currentUserId: string
   permissions: string[]
 }
 
-type DialogState = { kind: 'create' } | { kind: 'created'; created: CreatedUser } | { kind: 'delete'; user: User } | null
+type DialogState = { kind: 'create' } | { kind: 'access'; userId: string } | { kind: 'created'; created: CreatedUser } | { kind: 'delete'; user: User } | null
 
 const fullName = (u: User) => `${u.names} ${u.lastNames}`.trim()
 
@@ -32,7 +37,7 @@ function useNotice() {
   return [notice, setNotice] as const
 }
 
-export default function UsersPage({ api, currentUserId, permissions }: Props) {
+export default function UsersPage({ api, rolesApi, currentUserId, permissions }: Props) {
   const [users, setUsers] = useState<User[] | null>(null)
   const [loadError, setLoadError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -43,7 +48,10 @@ export default function UsersPage({ api, currentUserId, permissions }: Props) {
   const can = {
     create: permissions.includes('users:create'),
     remove: permissions.includes('users:delete'),
+    access: permissions.includes('users:update'),
   }
+  const hasActions = can.remove || can.access
+  const replaceUser = (next: User) => setUsers((list) => (list ?? []).map((u) => (u.id === next.id ? next : u)))
 
   useEffect(() => {
     let cancelled = false
@@ -125,7 +133,7 @@ export default function UsersPage({ api, currentUserId, permissions }: Props) {
                 <th scope="col">Name</th>
                 <th scope="col">Email</th>
                 <th scope="col">Roles</th>
-                {can.remove && (
+                {hasActions && (
                   <th scope="col">
                     <span className="sr-only">Actions</span>
                   </th>
@@ -158,8 +166,19 @@ export default function UsersPage({ api, currentUserId, permissions }: Props) {
                       <span className="muted-small">No roles</span>
                     )}
                   </td>
-                  {can.remove && (
+                  {hasActions && (
                     <td className="cell-actions">
+                      {can.access && (
+                        <button
+                          type="button"
+                          className="icon-button icon-button-quiet"
+                          aria-label={`Access for ${u.username}`}
+                          title="Roles and permissions"
+                          onClick={() => setDialog({ kind: 'access', userId: u.id })}
+                        >
+                          <KeyRoundIcon size={14} />
+                        </button>
+                      )}
                       {can.remove && (
                         <button
                           type="button"
@@ -195,6 +214,12 @@ export default function UsersPage({ api, currentUserId, permissions }: Props) {
           }}
         />
       )}
+      {dialog?.kind === 'access' && (() => {
+        const target = users.find((u) => u.id === dialog.userId)
+        return target ? (
+          <AccessDialog user={target} isSelf={target.id === currentUserId} api={api} rolesApi={rolesApi} onChange={replaceUser} onClose={() => setDialog(null)} />
+        ) : null
+      })()}
       {dialog?.kind === 'created' && <CreatedDialog created={dialog.created} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'delete' && (
         <DeleteDialog
@@ -245,6 +270,11 @@ function UserFormDialog({
   }
 
   const set = (key: keyof NewUser) => (value: string) => setValues((v) => ({ ...v, [key]: value }))
+  const dirty = order.some((k) => values[k].trim() !== '')
+  const [confirmingClose, setConfirmingClose] = useState(false)
+  useUnsavedChanges(dirty)
+
+  const requestClose = () => (dirty ? setConfirmingClose(true) : onClose())
 
   function show(next: FormErrors) {
     setErrors(next)
@@ -281,7 +311,7 @@ function UserFormDialog({
   }
 
   return (
-    <Dialog title={title} onClose={onClose} busy={busy}>
+    <Dialog title={title} onClose={requestClose} busy={busy}>
       <form className="dialog-form" onSubmit={submit} noValidate>
         {formError && (
           <p className="form-alert" role="alert">
@@ -296,7 +326,7 @@ function UserFormDialog({
         </div>
         <p className="field-hint">A temporary password is generated for them. They'll choose their own at first sign-in.</p>
         <div className="dialog-actions">
-          <button type="button" className="button" onClick={onClose} disabled={busy}>
+          <button type="button" className="button" onClick={requestClose} disabled={busy}>
             Cancel
           </button>
           <button type="submit" className="button button-primary" disabled={busy}>
@@ -305,6 +335,7 @@ function UserFormDialog({
           </button>
         </div>
       </form>
+      {confirmingClose && <DiscardChangesDialog onKeep={() => setConfirmingClose(false)} onDiscard={onClose} />}
     </Dialog>
   )
 }
@@ -393,6 +424,239 @@ function DeleteDialog({ user, onClose, onConfirm }: { user: User; onClose: () =>
           </button>
         </div>
       </div>
+    </Dialog>
+  )
+}
+
+const DAY = 24 * 60 * 60 * 1000
+const DEFAULT_GRANT_DAYS = 7
+
+// The value a datetime-local input shows for a moment, in local time.
+function toLocalInput(date: Date) {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+const formatExpiry = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+
+function AccessDialog({
+  user,
+  isSelf,
+  api,
+  rolesApi,
+  onChange,
+  onClose,
+}: {
+  user: User
+  isSelf: boolean
+  api: Pick<UsersApi, 'setRoles' | 'grant' | 'revoke'>
+  rolesApi: Pick<RolesApi, 'list' | 'permissions'>
+  onChange: (user: User) => void
+  onClose: () => void
+}) {
+  const [roles, setRoles] = useState<Role[] | null>(null)
+  const [catalog, setCatalog] = useState<Permission[]>([])
+  const [loadError, setLoadError] = useState('')
+  const [selected, setSelected] = useState(() => new Set(user.roleIds))
+  const [savedRoles, setSavedRoles] = useState(() => new Set(user.roleIds))
+  const [rolesBusy, setRolesBusy] = useState(false)
+  const [rolesMessage, setRolesMessage] = useState('')
+  const [grants, setGrants] = useState<Grant[]>(user.grants)
+  const [permissionId, setPermissionId] = useState('')
+  const [expiry, setExpiry] = useState(() => toLocalInput(new Date(Date.now() + DEFAULT_GRANT_DAYS * DAY)))
+  const [grantError, setGrantError] = useState('')
+  const [grantBusy, setGrantBusy] = useState(false)
+  const [confirmingClose, setConfirmingClose] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    Promise.all([rolesApi.list(), rolesApi.permissions()])
+      .then(([r, p]) => {
+        if (cancelled) return
+        setRoles(r)
+        setCatalog(p)
+      })
+      .catch((e: unknown) => !cancelled && setLoadError(e instanceof ApiError ? e.message : 'Could not load roles and permissions.'))
+    return () => {
+      cancelled = true
+    }
+  }, [rolesApi])
+
+  const dirty = selected.size !== savedRoles.size || [...selected].some((id) => !savedRoles.has(id))
+  useUnsavedChanges(dirty)
+  const requestClose = () => (dirty ? setConfirmingClose(true) : onClose())
+
+  const busy = rolesBusy || grantBusy
+  const groups = useMemo(() => groupPermissions(catalog), [catalog])
+
+  function toggleRole(id: string, on: boolean) {
+    setRolesMessage('')
+    setSelected((current) => {
+      const next = new Set(current)
+      if (on) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
+
+  async function saveRoles() {
+    setRolesBusy(true)
+    setRolesMessage('')
+    try {
+      const ids = (roles ?? []).filter((r) => selected.has(r.id)).map((r) => r.id)
+      const updated = await api.setRoles(user.id, ids)
+      setSavedRoles(new Set(updated.roleIds))
+      setSelected(new Set(updated.roleIds))
+      onChange({ ...updated, grants })
+      setRolesMessage('Roles saved')
+    } catch (err) {
+      setRolesMessage(err instanceof ApiError ? err.message : 'Something went wrong. Try again.')
+    } finally {
+      setRolesBusy(false)
+    }
+  }
+
+  async function grant(e: FormEvent) {
+    e.preventDefault()
+    setGrantError('')
+    if (!permissionId) return setGrantError('Choose a permission.')
+    const expiresAt = new Date(expiry)
+    if (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) return setGrantError('Choose a time in the future.')
+
+    setGrantBusy(true)
+    try {
+      const next = await api.grant(user.id, permissionId, expiresAt)
+      setGrants(next)
+      onChange({ ...user, grants: next })
+      setPermissionId('')
+    } catch (err) {
+      setGrantError(err instanceof ApiError ? err.message : 'Something went wrong. Try again.')
+    } finally {
+      setGrantBusy(false)
+    }
+  }
+
+  async function revoke(g: Grant) {
+    setGrantError('')
+    setGrantBusy(true)
+    try {
+      const next = await api.revoke(user.id, g.permissionId)
+      setGrants(next)
+      onChange({ ...user, grants: next })
+    } catch (err) {
+      setGrantError(err instanceof ApiError ? err.message : 'Something went wrong. Try again.')
+    } finally {
+      setGrantBusy(false)
+    }
+  }
+
+  const ownAdmin = (r: Role) => isSelf && r.system && savedRoles.has(r.id)
+
+  return (
+    <Dialog title={`Access for ${fullName(user)}`} onClose={requestClose} busy={busy} wide>
+      <div className="dialog-form access-form">
+        {loadError && (
+          <p className="form-alert" role="alert">
+            {loadError}
+          </p>
+        )}
+
+        <fieldset className="access-section">
+          <legend>Roles</legend>
+          {!roles && !loadError ? (
+            <p className="muted-small" role="status">
+              <span className="spinner" aria-hidden="true" /> Loading roles…
+            </p>
+          ) : (
+            <ul className="check-list">
+              {(roles ?? []).map((r) => (
+                <li key={r.id}>
+                  <label className="check" title={r.description || undefined}>
+                    <input type="checkbox" checked={selected.has(r.id)} disabled={ownAdmin(r) || rolesBusy} onChange={(e) => toggleRole(r.id, e.target.checked)} />
+                    <span>{r.name}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
+          {(roles ?? []).some(ownAdmin) && <p className="field-hint">You can't remove the Admin role from your own account.</p>}
+          <div className="access-actions">
+            <p className="notice" aria-live="polite">
+              {rolesMessage}
+            </p>
+            <button type="button" className="button" onClick={saveRoles} disabled={!dirty || rolesBusy}>
+              {rolesBusy && <span className="spinner" aria-hidden="true" />}
+              Save roles
+            </button>
+          </div>
+        </fieldset>
+
+        <section className="access-section" aria-labelledby="grants-heading">
+          <h3 id="grants-heading" className="access-heading">
+            Temporary permissions
+          </h3>
+          <p className="field-hint">Given to this user directly, on top of their roles, until they expire.</p>
+          <ul className="grant-list" aria-label="Temporary permissions">
+            {grants.map((g) => (
+              <li key={g.permissionId}>
+                <span className="permission-name">{g.name}</span>
+                <span className="muted-small">until {formatExpiry(g.expiresAt)}</span>
+                <button type="button" className="link-button link-button-danger" aria-label={`Revoke ${g.name}`} onClick={() => revoke(g)} disabled={grantBusy}>
+                  Revoke
+                </button>
+              </li>
+            ))}
+          </ul>
+          {grants.length === 0 && <p className="muted-small">No temporary permissions.</p>}
+
+          <form className="grant-form" onSubmit={grant} noValidate>
+            <div className="form-field">
+              <label htmlFor="grant-permission">Permission</label>
+              <select id="grant-permission" className="input" value={permissionId} onChange={(e) => setPermissionId(e.target.value)} aria-invalid={grantError === 'Choose a permission.' || undefined}>
+                <option value="">Choose…</option>
+                {groups.map((g) => (
+                  <optgroup key={g.group} label={g.group}>
+                    {g.permissions.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
+            <div className="form-field">
+              <label htmlFor="grant-expiry">Expires</label>
+              <input
+                id="grant-expiry"
+                type="datetime-local"
+                className="input"
+                value={expiry}
+                min={toLocalInput(new Date())}
+                onChange={(e) => setExpiry(e.target.value)}
+                aria-invalid={grantError === 'Choose a time in the future.' || undefined}
+                aria-describedby={grantError ? 'grant-error' : undefined}
+              />
+            </div>
+            <button type="submit" className="button" disabled={grantBusy}>
+              {grantBusy && <span className="spinner" aria-hidden="true" />}
+              Grant
+            </button>
+          </form>
+          {grantError && (
+            <p id="grant-error" className="field-error" role="alert">
+              {grantError}
+            </p>
+          )}
+        </section>
+
+        <div className="dialog-actions">
+          <button type="button" className="button" onClick={requestClose} disabled={busy}>
+            Done
+          </button>
+        </div>
+      </div>
+      {confirmingClose && <DiscardChangesDialog onKeep={() => setConfirmingClose(false)} onDiscard={onClose} />}
     </Dialog>
   )
 }

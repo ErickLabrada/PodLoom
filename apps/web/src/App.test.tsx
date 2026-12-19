@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -109,7 +109,7 @@ describe('App', () => {
 
 const userData = (id: string, username: string, extra: Record<string, unknown> = {}) => ({
   ID: id, Username: username, Email: username + '@podloom.com', Names: username, LastNames: 'PodLoom',
-  ProfilePictureUrl: '', Roles: ['Admin'], MustChangePassword: false, CreatedAt: '2026-12-18T00:00:00Z', ...extra,
+  ProfilePictureUrl: '', Roles: [{ ID: 'r-admin', Name: 'Admin' }], MustChangePassword: false, CreatedAt: '2026-12-18T00:00:00Z', ...extra,
 })
 
 const adminSession = {
@@ -165,6 +165,31 @@ describe('App: users page', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Users' })).toBeInTheDocument()
   })
 
+  it('shows Roles only to people who can read roles, and opens it', async () => {
+    mockApi({
+      '/auth/refresh': () => jsonResponse(200, { ...adminSession, Data: { ...adminSession.Data, Permissions: [...adminSession.Data.Permissions, 'roles:read', 'permissions:read'] } }),
+      'GET /roles': () => jsonResponse(200, { Success: true, Msg: 'ok', Data: [{ ID: 'r-admin', Name: 'Admin', Description: '', System: true, UserCount: 1, Permissions: [] }] }),
+      'GET /permissions': () => jsonResponse(200, { Success: true, Msg: 'ok', Data: [] }),
+    })
+    render(<App />)
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Roles' }))
+    expect(await screen.findByRole('table', { name: 'Roles' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Roles' })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/roles')
+  })
+
+  it('hides Roles without roles:read and sends a direct link home', async () => {
+    window.history.replaceState(null, '', '/roles')
+    mockApi({ '/auth/refresh': () => jsonResponse(200, adminSession) })
+    render(<App />)
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Home' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Roles' })).not.toBeInTheDocument()
+    expect(window.location.pathname).toBe('/')
+  })
+
   it('sends people without access back home', async () => {
     window.history.replaceState(null, '', '/users')
     mockApi({ '/auth/refresh': () => jsonResponse(200, sessionBody) })
@@ -194,5 +219,89 @@ describe('App: profile', () => {
     const sidebar = screen.getByRole('complementary', { name: /sidebar/i })
     await waitFor(() => expect(within(sidebar).getByText('developer')).toBeInTheDocument())
     expect(window.location.pathname).toBe('/profile')
+  })
+})
+
+describe('App: unsaved changes', () => {
+  function signedInOnProfile() {
+    window.history.replaceState(null, '', '/profile')
+    const fetchMock = mockApi({
+      '/auth/refresh': () => jsonResponse(200, sessionBody),
+      '/auth/logout': () => jsonResponse(200, { Success: true, Msg: 'Logged Out' }),
+      'GET /users/me': () => jsonResponse(200, { Success: true, Msg: 'ok', Data: userData('user-1', 'dev') }),
+    })
+    render(<App />)
+    return { fetchMock, user: userEvent.setup() }
+  }
+
+  async function makeChanges(user: ReturnType<typeof userEvent.setup>) {
+    const field = await screen.findByLabelText('Username')
+    await user.type(field, '2')
+    return field
+  }
+
+  it('asks before leaving a page with unsaved changes, and can keep editing', async () => {
+    const { user } = signedInOnProfile()
+    const field = await makeChanges(user)
+
+    await user.click(screen.getByRole('button', { name: 'Home' }))
+    expect(screen.getByRole('dialog', { name: 'Discard changes?' })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/profile')
+
+    await user.click(screen.getByRole('button', { name: 'Keep editing' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(field).toHaveValue('dev2')
+    expect(window.location.pathname).toBe('/profile')
+  })
+
+  it('leaves after Discard changes', async () => {
+    const { user } = signedInOnProfile()
+    await makeChanges(user)
+
+    await user.click(screen.getByRole('button', { name: 'Home' }))
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }))
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Home' })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/')
+  })
+
+  it('does not ask when nothing changed', async () => {
+    const { user } = signedInOnProfile()
+    await screen.findByLabelText('Username')
+
+    await user.click(screen.getByRole('button', { name: 'Home' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(window.location.pathname).toBe('/')
+  })
+
+  it('asks before logging out', async () => {
+    const { fetchMock, user } = signedInOnProfile()
+    await makeChanges(user)
+
+    await user.click(screen.getByRole('button', { name: /log out/i }))
+    expect(screen.getByRole('dialog', { name: 'Discard changes?' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Keep editing' }))
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/auth/logout'))).toBe(false)
+    expect(screen.getByRole('button', { name: /log out/i })).toBeEnabled()
+
+    await user.click(screen.getByRole('button', { name: /log out/i }))
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }))
+    expect(await screen.findByRole('button', { name: /sign in/i })).toBeInTheDocument()
+  })
+
+  it('asks when the browser goes back', async () => {
+    const { user } = signedInOnProfile()
+    await makeChanges(user)
+
+    act(() => {
+      window.history.pushState(null, '', '/')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    expect(screen.getByRole('dialog', { name: 'Discard changes?' })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/profile')
+
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Home' })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/')
   })
 })

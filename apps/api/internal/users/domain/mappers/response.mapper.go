@@ -7,9 +7,9 @@ import (
 )
 
 func ToUserData(user dtos.UserDto) output.UserData {
-	roles := user.Roles
-	if roles == nil {
-		roles = []string{}
+	roles := make([]output.RoleData, len(user.Roles))
+	for i, r := range user.Roles {
+		roles[i] = output.RoleData{ID: r.ID, Name: r.Name}
 	}
 	return output.UserData{
 		ID:                 user.ID,
@@ -19,6 +19,7 @@ func ToUserData(user dtos.UserDto) output.UserData {
 		LastNames:          user.LastNames,
 		ProfilePictureUrl:  user.ProfilePictureUrl,
 		Roles:              roles,
+		Permissions:        ToGrantData(user.Permissions),
 		MustChangePassword: user.MustChangePassword,
 		CreatedAt:          user.CreatedAt,
 	}
@@ -76,4 +77,28 @@ func ToUploadAvatarResponse(success bool, msg string, user dtos.UserDto) output.
 
 func ToDeleteAvatarResponse(success bool, msg string, user dtos.UserDto) output.DeleteAvatarResponse {
 	return output.DeleteAvatarResponse{BaseResponse: commonMappers.ToBaseResponse(success, msg), Data: ToUserData(user)}
+}
+
+func ToGrantData(grants []dtos.GrantDto) []output.GrantData {
+	data := make([]output.GrantData, len(grants))
+	for i, g := range grants {
+		data[i] = output.GrantData{PermissionID: g.PermissionID, Name: g.Name, ExpiresAt: g.ExpiresAt}
+	}
+	return data
+}
+
+func ToSetUserRolesResponse(success bool, msg string, user dtos.UserDto) output.SetUserRolesResponse {
+	return output.SetUserRolesResponse{BaseResponse: commonMappers.ToBaseResponse(success, msg), Data: ToUserData(user)}
+}
+
+func ToListUserPermissionsResponse(success bool, msg string, grants []dtos.GrantDto) output.ListUserPermissionsResponse {
+	return output.ListUserPermissionsResponse{BaseResponse: commonMappers.ToBaseResponse(success, msg), Data: ToGrantData(grants)}
+}
+
+func ToGrantUserPermissionResponse(success bool, msg string, grants []dtos.GrantDto) output.GrantUserPermissionResponse {
+	return output.GrantUserPermissionResponse{BaseResponse: commonMappers.ToBaseResponse(success, msg), Data: ToGrantData(grants)}
+}
+
+func ToRevokeUserPermissionResponse(success bool, msg string, grants []dtos.GrantDto) output.RevokeUserPermissionResponse {
+	return output.RevokeUserPermissionResponse{BaseResponse: commonMappers.ToBaseResponse(success, msg), Data: ToGrantData(grants)}
 }

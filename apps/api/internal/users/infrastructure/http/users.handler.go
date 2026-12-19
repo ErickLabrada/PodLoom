@@ -21,6 +21,8 @@ const (
 	readPermission   = "users:read"
 	createPermission = "users:create"
 	deletePermission = "users:delete"
+	// Changing a user's roles and personal permissions.
+	updatePermission = "users:update"
 
 	maxJSONBytes = 64 << 10
 	// Room for the multipart headers around the file.
@@ -53,6 +55,10 @@ func Routes(h *Handler, auth authInterfaces.AuthInterface) http.Handler {
 		r.With(authHandler.RequirePermission(auth, createPermission)).Post("/", h.CreateUser)
 		r.With(authHandler.RequirePermission(auth, readPermission)).Get("/{id}", h.GetUser)
 		r.With(authHandler.RequirePermission(auth, deletePermission)).Delete("/{id}", h.DeleteUser)
+		r.With(authHandler.RequirePermission(auth, updatePermission)).Put("/{id}/roles", h.SetUserRoles)
+		r.With(authHandler.RequirePermission(auth, updatePermission)).Get("/{id}/permissions", h.ListUserPermissions)
+		r.With(authHandler.RequirePermission(auth, updatePermission)).Post("/{id}/permissions", h.GrantUserPermission)
+		r.With(authHandler.RequirePermission(auth, updatePermission)).Delete("/{id}/permissions/{permissionId}", h.RevokeUserPermission)
 	})
 	return r
 }
@@ -113,6 +119,62 @@ func (h *Handler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, mappers.ToDeleteUserResponse(true, "User Deleted"))
+}
+
+func (h *Handler) SetUserRoles(w http.ResponseWriter, r *http.Request) {
+	claims, ok := authHandler.ClaimsFromContext(r.Context())
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var req input.SetUserRolesRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	req.ID, req.ActorID = chi.URLParam(r, "id"), claims.UserID
+
+	user, err := h.service.SetUserRoles(r.Context(), req)
+	if err != nil {
+		writeUsersError(w, err)
+		return
+	}
+	writeJSON(w, mappers.ToSetUserRolesResponse(true, "User Roles Updated", *user))
+}
+
+func (h *Handler) ListUserPermissions(w http.ResponseWriter, r *http.Request) {
+	grants, err := h.service.ListUserPermissions(r.Context(), input.ListUserPermissionsRequest{ID: chi.URLParam(r, "id")})
+	if err != nil {
+		writeUsersError(w, err)
+		return
+	}
+	writeJSON(w, mappers.ToListUserPermissionsResponse(true, "User Permissions Listed", grants))
+}
+
+func (h *Handler) GrantUserPermission(w http.ResponseWriter, r *http.Request) {
+	var req input.GrantUserPermissionRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	req.ID = chi.URLParam(r, "id")
+
+	grants, err := h.service.GrantUserPermission(r.Context(), req)
+	if err != nil {
+		writeUsersError(w, err)
+		return
+	}
+	writeJSON(w, mappers.ToGrantUserPermissionResponse(true, "Permission Granted", grants))
+}
+
+func (h *Handler) RevokeUserPermission(w http.ResponseWriter, r *http.Request) {
+	grants, err := h.service.RevokeUserPermission(r.Context(), input.RevokeUserPermissionRequest{
+		ID:           chi.URLParam(r, "id"),
+		PermissionID: chi.URLParam(r, "permissionId"),
+	})
+	if err != nil {
+		writeUsersError(w, err)
+		return
+	}
+	writeJSON(w, mappers.ToRevokeUserPermissionResponse(true, "Permission Revoked", grants))
 }
 
 func (h *Handler) GetMe(w http.ResponseWriter, r *http.Request) {
@@ -247,7 +309,8 @@ func writeUsersError(w http.ResponseWriter, err error) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 	case errors.Is(err, service.ErrEmailTaken),
 		errors.Is(err, service.ErrUsernameTaken),
-		errors.Is(err, service.ErrCannotDeleteSelf):
+		errors.Is(err, service.ErrCannotDeleteSelf),
+		errors.Is(err, service.ErrCannotRemoveOwnAdmin):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrInvalidInput),
 		errors.Is(err, service.ErrWrongPassword):

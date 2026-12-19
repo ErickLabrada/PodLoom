@@ -2,6 +2,7 @@ package users
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -23,16 +24,21 @@ const userColumns = `
         u.id::text, u.username, u.email, u.password, u.names, u.last_names,
         COALESCE(u.profile_picture_key, ''), u.must_change_password, u.created_at,
         COALESCE((
-            SELECT array_agg(r.name ORDER BY r.name)
+            SELECT json_agg(json_build_object('ID', r.id, 'Name', r.name) ORDER BY r.name)
             FROM user_roles ur JOIN roles r ON r.id = ur.role_id
             WHERE ur.user_id = u.id
-        ), '{}')
+        ), '[]'),
+        COALESCE((
+            SELECT json_agg(json_build_object('PermissionID', p.id, 'Name', p.name, 'ExpiresAt', up.expires_at) ORDER BY p.name)
+            FROM user_permissions up JOIN permissions p ON p.id = up.permission_id
+            WHERE up.user_id = u.id AND up.expires_at > now()
+        ), '[]')
     `
 
 func scanUser(row pgx.Row) (*dtos.UserDto, error) {
 	var u dtos.UserDto
 	err := row.Scan(&u.ID, &u.Username, &u.Email, &u.Password, &u.Names, &u.LastNames,
-		&u.ProfilePictureKey, &u.MustChangePassword, &u.CreatedAt, &u.Roles)
+		&u.ProfilePictureKey, &u.MustChangePassword, &u.CreatedAt, &u.Roles, &u.Permissions)
 	if err != nil {
 		return nil, err
 	}
@@ -116,4 +122,65 @@ func (r *Repository) execOne(ctx context.Context, query string, args ...any) err
 		return pgx.ErrNoRows
 	}
 	return nil
+}
+
+func (r *Repository) SetUserRoles(ctx context.Context, id string, roleIDs []string) error {
+	return pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		var locked string
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&locked); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM user_roles WHERE user_id = $1`, id); err != nil {
+			return err
+		}
+		if len(roleIDs) == 0 {
+			return nil
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO user_roles (user_id, role_id) SELECT $1, unnest($2::uuid[])`, id, roleIDs)
+		return err
+	})
+}
+
+func (r *Repository) FindRoles(ctx context.Context, ids []string) ([]dtos.RoleRefDto, error) {
+	rows, err := r.db.Query(ctx, `SELECT id::text, name FROM roles WHERE id = ANY($1::uuid[]) ORDER BY name`, ids)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[dtos.RoleRefDto])
+}
+
+func (r *Repository) PermissionExists(ctx context.Context, id string) (bool, error) {
+	var exists bool
+	err := r.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM permissions WHERE id = $1)`, id).Scan(&exists)
+	return exists, err
+}
+
+func (r *Repository) ListGrants(ctx context.Context, userID string) ([]dtos.GrantDto, error) {
+	var found string
+	if err := r.db.QueryRow(ctx, `SELECT id::text FROM users WHERE id = $1`, userID).Scan(&found); err != nil {
+		return nil, err
+	}
+	rows, err := r.db.Query(ctx, `
+        SELECT p.id::text, p.name, up.expires_at
+        FROM user_permissions up JOIN permissions p ON p.id = up.permission_id
+        WHERE up.user_id = $1 AND up.expires_at > now()
+        ORDER BY p.name
+    `, userID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[dtos.GrantDto])
+}
+
+func (r *Repository) UpsertGrant(ctx context.Context, userID, permissionID string, expiresAt time.Time) error {
+	_, err := r.db.Exec(ctx, `
+        INSERT INTO user_permissions (user_id, permission_id, expires_at) VALUES ($1, $2, $3)
+        ON CONFLICT (user_id, permission_id) DO UPDATE SET expires_at = EXCLUDED.expires_at, granted_at = now()
+    `, userID, permissionID, expiresAt)
+	return err
+}
+
+func (r *Repository) DeleteGrant(ctx context.Context, userID, permissionID string) error {
+	_, err := r.db.Exec(ctx, `DELETE FROM user_permissions WHERE user_id = $1 AND permission_id = $2`, userID, permissionID)
+	return err
 }

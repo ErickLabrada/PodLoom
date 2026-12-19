@@ -2,6 +2,7 @@ package users
 
 import (
 	"context"
+	"time"
 
 	dtos "github.com/ErickLabrada/PodLoom/apps/api/internal/users/domain/dto"
 )
@@ -16,4 +17,13 @@ type UsersRepository interface {
 	DeleteUser(ctx context.Context, id string) error
 	SetPassword(ctx context.Context, id string, hash string, mustChange bool) error
 	SetProfilePictureKey(ctx context.Context, id string, key string) error
+	SetUserRoles(ctx context.Context, id string, roleIDs []string) error
+	// Returns the roles among the given ids that exist, sorted by name.
+	FindRoles(ctx context.Context, ids []string) ([]dtos.RoleRefDto, error)
+	PermissionExists(ctx context.Context, id string) (bool, error)
+	// Unexpired grants only, sorted by permission name.
+	ListGrants(ctx context.Context, userID string) ([]dtos.GrantDto, error)
+	// Grants the permission, or moves the expiry of an existing grant.
+	UpsertGrant(ctx context.Context, userID, permissionID string, expiresAt time.Time) error
+	DeleteGrant(ctx context.Context, userID, permissionID string) error
 }

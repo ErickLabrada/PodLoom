@@ -38,6 +38,7 @@ type fakeRepo struct {
 	roles        map[string][]string
 	getUserCalls int
 	getRoleCalls int
+	deletedRoles map[string]bool
 }
 
 func (f *fakeRepo) GetUserByEmail(ctx context.Context, email string) (*dtos.UserDto, error) {
@@ -67,6 +68,9 @@ func (f *fakeRepo) GetUser(_ context.Context, id string) (*dtos.UserDto, error) 
 
 func (f *fakeRepo) GetRole(_ context.Context, id string) (*dtos.Role, error) {
 	f.getRoleCalls++
+	if f.deletedRoles[id] {
+		return nil, pgx.ErrNoRows
+	}
 	role := &dtos.Role{ID: id}
 	for _, p := range f.roles[id] {
 		role.Permissions = append(role.Permissions, dtos.Permission{Name: p})
@@ -637,5 +641,22 @@ func TestMustChangePasswordForUnknownUserIsFalse(t *testing.T) {
 	must, err := f.svc.MustChangePassword(context.Background(), "99999999-9999-4999-8999-999999999999")
 	if err != nil || must {
 		t.Fatalf("MustChangePassword = %v, %v; want false, nil", must, err)
+	}
+}
+
+// A role deleted after the user's access was cached grants nothing; it must
+// not turn every permission check into an error.
+func TestADeletedRoleIsSkipped(t *testing.T) {
+	f := newFixture(t)
+	f.login(t)
+	f.allowed(t, "review:approve")
+	f.repo.deletedRoles = map[string]bool{reviewerID: true}
+	f.cache.Delete(context.Background(), "auth:role:"+reviewerID)
+
+	if !f.allowed(t, "project:read") {
+		t.Fatal("the Dev role still grants project:read")
+	}
+	if f.allowed(t, "review:approve") {
+		t.Fatal("review:approve came only from the deleted role")
 	}
 }

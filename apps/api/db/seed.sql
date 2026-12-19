@@ -28,15 +28,23 @@ FROM (VALUES
 JOIN users u ON u.username = seed.username
 JOIN roles r ON r.name = seed.role_name;
 
--- First permissions: user management, Admin only.
+-- Permissions exist only here: the API and the UI can assign them to roles
+-- and users but never create, rename or delete one. Add new ones to this list
+-- (development only).
 INSERT INTO permissions (name, description) VALUES
     ('users:read', 'List and view users'),
     ('users:create', 'Create users'),
-    ('users:update', 'Edit other users'),
-    ('users:delete', 'Delete users');
+    ('users:update', 'Change the roles and permissions of users'),
+    ('users:delete', 'Delete users'),
+    ('roles:read', 'List and view roles'),
+    ('roles:create', 'Create roles'),
+    ('roles:update', 'Rename roles and change their permissions'),
+    ('roles:delete', 'Delete roles'),
+    ('permissions:read', 'List the available permissions');
 
+-- Admin is the system role: it always holds every permission.
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id
 FROM roles r
-JOIN permissions p ON p.name IN ('users:read', 'users:create', 'users:update', 'users:delete')
+CROSS JOIN permissions p
 WHERE r.name = 'Admin';

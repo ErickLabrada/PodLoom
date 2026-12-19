@@ -4,6 +4,7 @@ import Avatar from '../components/Avatar'
 import Field from '../components/Field'
 import { UploadIcon } from '../components/icons'
 import PasswordField from '../components/PasswordField'
+import { useUnsavedChanges } from '../hooks/useUnsavedChanges'
 import { hasErrors, passwordErrors, requiredError, usernameError, type PasswordErrors } from '../validation'
 
 type Props = {
@@ -118,6 +119,7 @@ function PictureSection({ me, api, onChange }: { me: User; api: Props['api']; on
   const [dragging, setDragging] = useState(false)
   const [notice, setNotice] = useNotice()
   const input = useRef<HTMLInputElement>(null)
+  useUnsavedChanges(pending !== null)
 
   useEffect(() => () => {
     if (pending) URL.revokeObjectURL(pending.url)
@@ -248,6 +250,7 @@ function DetailsSection({ me, api, onChange }: { me: User; api: Props['api']; on
   const refs = { username: useRef<HTMLInputElement>(null), names: useRef<HTMLInputElement>(null), lastNames: useRef<HTMLInputElement>(null) }
 
   const set = (key: keyof Details) => (value: string) => setValues((v) => ({ ...v, [key]: value }))
+  useUnsavedChanges(detailsOrder.some((k) => values[k].trim() !== me[k]))
 
   function show(next: DetailsErrors) {
     setErrors(next)
@@ -345,6 +348,7 @@ function PasswordSection({ api }: { api: Props['api'] }) {
   }
 
   const set = (key: keyof typeof values) => (value: string) => setValues((v) => ({ ...v, [key]: value }))
+  useUnsavedChanges(Object.values(values).some((v) => v !== ''))
 
   return (
     <section className="profile-section">

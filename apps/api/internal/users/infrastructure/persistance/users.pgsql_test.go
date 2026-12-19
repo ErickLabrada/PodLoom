@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -67,7 +68,7 @@ func TestCreateAndGetUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Email != "it-users-create@podloom.test" || got.LastNames != "create" || len(got.Roles) != 2 || got.Roles[0] != "Dev" || got.Roles[1] != "Intern" {
+	if got.Email != "it-users-create@podloom.test" || got.LastNames != "create" || len(got.Roles) != 2 || got.Roles[0].Name != "Dev" || got.Roles[1].Name != "Intern" || got.Roles[0].ID == "" {
 		t.Fatalf("got = %+v", got)
 	}
 
@@ -222,5 +223,73 @@ func TestDeleteUserCascades(t *testing.T) {
 	}
 	if err := repo.DeleteUser(ctx, created.ID); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("second delete: err = %v, want pgx.ErrNoRows", err)
+	}
+}
+
+func TestUserRolesAndGrants(t *testing.T) {
+	repo, pool := newTestRepository(t)
+	created, err := repo.CreateUser(ctx, newUser("access"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var devRole, internRole, usersRead, rolesRead string
+	if err := pool.QueryRow(ctx, `SELECT
+	    (SELECT id::text FROM roles WHERE name = 'Dev'), (SELECT id::text FROM roles WHERE name = 'Intern'),
+	    (SELECT id::text FROM permissions WHERE name = 'users:read'), (SELECT id::text FROM permissions WHERE name = 'roles:read')`).
+		Scan(&devRole, &internRole, &usersRead, &rolesRead); err != nil {
+		t.Fatal(err)
+	}
+
+	found, err := repo.FindRoles(ctx, []string{internRole, devRole, "00000000-0000-4000-8000-000000000000"})
+	if err != nil || len(found) != 2 || found[0].Name != "Dev" {
+		t.Fatalf("found roles = %+v, %v", found, err)
+	}
+
+	if err := repo.SetUserRoles(ctx, created.ID, []string{devRole, internRole}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SetUserRoles(ctx, created.ID, []string{internRole}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := repo.GetUser(ctx, created.ID)
+	if len(got.Roles) != 1 || got.Roles[0].ID != internRole {
+		t.Fatalf("roles = %+v", got.Roles)
+	}
+
+	if ok, err := repo.PermissionExists(ctx, usersRead); !ok || err != nil {
+		t.Fatalf("users:read exists = %v, %v", ok, err)
+	}
+	if ok, _ := repo.PermissionExists(ctx, "00000000-0000-4000-8000-000000000000"); ok {
+		t.Fatal("an unknown permission exists")
+	}
+
+	soon := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	later := soon.Add(24 * time.Hour)
+	if err := repo.UpsertGrant(ctx, created.ID, usersRead, soon); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpsertGrant(ctx, created.ID, rolesRead, soon); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpsertGrant(ctx, created.ID, usersRead, later); err != nil {
+		t.Fatal(err)
+	}
+	grants, err := repo.ListGrants(ctx, created.ID)
+	if err != nil || len(grants) != 2 || grants[0].Name != "roles:read" || grants[1].Name != "users:read" || !grants[1].ExpiresAt.Equal(later) {
+		t.Fatalf("grants = %+v, %v", grants, err)
+	}
+	got, _ = repo.GetUser(ctx, created.ID)
+	if len(got.Permissions) != 2 {
+		t.Fatalf("GetUser permissions = %+v", got.Permissions)
+	}
+
+	if err := repo.DeleteGrant(ctx, created.ID, rolesRead); err != nil {
+		t.Fatal(err)
+	}
+	if grants, _ = repo.ListGrants(ctx, created.ID); len(grants) != 1 {
+		t.Fatalf("after revoke = %+v", grants)
+	}
+	if _, err := repo.ListGrants(ctx, "00000000-0000-4000-8000-000000000000"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("unknown user: err = %v", err)
 	}
 }

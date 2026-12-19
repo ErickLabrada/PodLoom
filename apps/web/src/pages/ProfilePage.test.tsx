@@ -6,7 +6,7 @@ import ProfilePage from './ProfilePage'
 
 const me: User = {
   id: 'u-alice', username: 'alice', email: 'alice@podloom.com', names: 'Alice', lastNames: 'Liddell',
-  profilePictureUrl: '', roles: ['Dev'], mustChangePassword: false, createdAt: '2026-12-18T00:00:00Z',
+  profilePictureUrl: '', roles: ['Dev'], roleIds: ['r-dev'], grants: [], mustChangePassword: false, createdAt: '2026-12-18T00:00:00Z',
 }
 
 beforeEach(() => {
@@ -99,6 +99,43 @@ describe('ProfilePage', () => {
     await user.click(screen.getByRole('button', { name: 'Save details' }))
 
     await waitFor(() => expect(field).toHaveAccessibleDescription('This username is taken.'))
+  })
+})
+
+describe('unsaved changes', () => {
+  const beforeUnloadBlocked = () => {
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+
+  it('warns before closing the tab while a section has unsaved changes', async () => {
+    const { api, user } = setup()
+    const names = await screen.findByLabelText('First names')
+    expect(beforeUnloadBlocked()).toBe(false)
+
+    await user.type(names, 'x')
+    expect(beforeUnloadBlocked()).toBe(true)
+
+    await user.clear(names)
+    await user.type(names, 'Alice')
+    expect(beforeUnloadBlocked()).toBe(false)
+
+    await user.type(screen.getByLabelText('Current password'), 'secret')
+    expect(beforeUnloadBlocked()).toBe(true)
+    expect(api.updateMe).not.toHaveBeenCalled()
+  })
+
+  it('is clean again after saving', async () => {
+    const { api, user } = setup()
+    api.updateMe.mockResolvedValue({ ...me, names: 'Alicia' })
+    const names = await screen.findByLabelText('First names')
+    await user.clear(names)
+    await user.type(names, 'Alicia')
+    await user.click(screen.getByRole('button', { name: 'Save details' }))
+
+    await screen.findByText(/details saved/i)
+    expect(beforeUnloadBlocked()).toBe(false)
   })
 })
 

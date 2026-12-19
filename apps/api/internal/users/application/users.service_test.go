@@ -21,6 +21,11 @@ import (
 )
 
 const (
+	adminRoleID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	devRoleID   = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	usersReadID = "55555555-5555-4555-8555-555555555555"
+	rolesReadID = "66666666-6666-4666-8666-666666666666"
+
 	adminID = "11111111-1111-4111-8111-111111111111"
 	aliceID = "22222222-2222-4222-8222-222222222222"
 	otherID = "33333333-3333-4333-8333-333333333333"
@@ -135,6 +140,72 @@ func (f *fakeRepo) SetProfilePictureKey(_ context.Context, id string, key string
 	return nil
 }
 
+var roleCatalog = map[string]dtos.RoleRefDto{
+	adminRoleID: {ID: adminRoleID, Name: "Admin"},
+	devRoleID:   {ID: devRoleID, Name: "Dev"},
+}
+
+var permissionCatalog = map[string]string{usersReadID: "users:read", rolesReadID: "roles:read"}
+
+func (f *fakeRepo) SetUserRoles(_ context.Context, id string, roleIDs []string) error {
+	u, ok := f.users[id]
+	if !ok {
+		return pgx.ErrNoRows
+	}
+	u.Roles = []dtos.RoleRefDto{}
+	for _, r := range roleIDs {
+		u.Roles = append(u.Roles, roleCatalog[r])
+	}
+	return nil
+}
+
+func (f *fakeRepo) FindRoles(_ context.Context, ids []string) ([]dtos.RoleRefDto, error) {
+	out := []dtos.RoleRefDto{}
+	for _, id := range ids {
+		if r, ok := roleCatalog[id]; ok {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) PermissionExists(_ context.Context, id string) (bool, error) {
+	_, ok := permissionCatalog[id]
+	return ok, nil
+}
+
+func (f *fakeRepo) ListGrants(_ context.Context, userID string) ([]dtos.GrantDto, error) {
+	u, ok := f.users[userID]
+	if !ok {
+		return nil, pgx.ErrNoRows
+	}
+	return append([]dtos.GrantDto{}, u.Permissions...), nil
+}
+
+func (f *fakeRepo) UpsertGrant(_ context.Context, userID, permissionID string, expiresAt time.Time) error {
+	u := f.users[userID]
+	for i, g := range u.Permissions {
+		if g.PermissionID == permissionID {
+			u.Permissions[i].ExpiresAt = expiresAt
+			return nil
+		}
+	}
+	u.Permissions = append(u.Permissions, dtos.GrantDto{PermissionID: permissionID, Name: permissionCatalog[permissionID], ExpiresAt: expiresAt})
+	return nil
+}
+
+func (f *fakeRepo) DeleteGrant(_ context.Context, userID, permissionID string) error {
+	u := f.users[userID]
+	kept := []dtos.GrantDto{}
+	for _, g := range u.Permissions {
+		if g.PermissionID != permissionID {
+			kept = append(kept, g)
+		}
+	}
+	u.Permissions = kept
+	return nil
+}
+
 type storedObject struct {
 	data        []byte
 	contentType string
@@ -200,8 +271,8 @@ func hash(t *testing.T, password string) string {
 func newFixture(t *testing.T) fixture {
 	t.Helper()
 	repo := &fakeRepo{users: map[string]*dtos.UserDto{
-		adminID: {ID: adminID, Username: "admin", Email: "admin@podloom.com", Names: "Admin", LastNames: "PodLoom", Password: hash(t, "admin-pass"), Roles: []string{"Admin"}},
-		aliceID: {ID: aliceID, Username: "alice", Email: "alice@podloom.com", Names: "Alice", LastNames: "Liddell", Password: hash(t, "old-password"), Roles: []string{"Dev"}},
+		adminID: {ID: adminID, Username: "admin", Email: "admin@podloom.com", Names: "Admin", LastNames: "PodLoom", Password: hash(t, "admin-pass"), Roles: []dtos.RoleRefDto{{ID: adminRoleID, Name: "Admin"}}},
+		aliceID: {ID: aliceID, Username: "alice", Email: "alice@podloom.com", Names: "Alice", LastNames: "Liddell", Password: hash(t, "old-password"), Roles: []dtos.RoleRefDto{{ID: devRoleID, Name: "Dev"}}},
 	}}
 	storage := &fakeStorage{objects: map[string]storedObject{}}
 	cache := &fakeCache{}
@@ -626,5 +697,131 @@ func TestDeleteAvatarRemovesTheImage(t *testing.T) {
 	}
 	if u.ProfilePictureUrl != "" || f.repo.users[aliceID].ProfilePictureKey != "" || len(f.storage.objects) != 0 {
 		t.Fatalf("avatar not removed: %+v, %v", u, f.storage.objects)
+	}
+}
+
+// Roles and personal permissions (admin)
+
+var fixedNow = time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+
+func accessFixture(t *testing.T) fixture {
+	f := newFixture(t)
+	f.svc.now = func() time.Time { return fixedNow }
+	return f
+}
+
+func roleNames(u *dtos.UserDto) string {
+	names := []string{}
+	for _, r := range u.Roles {
+		names = append(names, r.Name)
+	}
+	return strings.Join(names, ",")
+}
+
+func TestSetUserRolesReplacesTheRolesAndClearsCachedAccess(t *testing.T) {
+	f := accessFixture(t)
+	u, err := f.svc.SetUserRoles(ctx, input.SetUserRolesRequest{ID: aliceID, ActorID: adminID, RoleIDs: []string{adminRoleID, devRoleID, devRoleID}})
+	if err != nil || roleNames(u) != "Admin,Dev" {
+		t.Fatalf("user = %+v, %v", u, err)
+	}
+	if len(f.cache.deleted) != 1 || f.cache.deleted[0] != aliceID {
+		t.Fatalf("cached access cleared for %v, want [%s]", f.cache.deleted, aliceID)
+	}
+	if u, err = f.svc.SetUserRoles(ctx, input.SetUserRolesRequest{ID: aliceID, ActorID: adminID}); err != nil || len(u.Roles) != 0 {
+		t.Fatalf("no roles = %+v, %v", u, err)
+	}
+}
+
+func TestSetUserRolesValidates(t *testing.T) {
+	f := accessFixture(t)
+	if _, err := f.svc.SetUserRoles(ctx, input.SetUserRolesRequest{ID: aliceID, ActorID: adminID, RoleIDs: []string{otherID}}); !errors.Is(err, ErrUnknownRole) || !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("unknown role: err = %v", err)
+	}
+	if _, err := f.svc.SetUserRoles(ctx, input.SetUserRolesRequest{ID: aliceID, ActorID: adminID, RoleIDs: []string{"x"}}); !errors.Is(err, ErrUnknownRole) {
+		t.Fatalf("bad role id: err = %v", err)
+	}
+	if _, err := f.svc.SetUserRoles(ctx, input.SetUserRolesRequest{ID: otherID, ActorID: adminID}); !errors.Is(err, ErrUserNotFound) {
+		t.Fatalf("unknown user: err = %v", err)
+	}
+	if roleNames(f.repo.users[aliceID]) != "Dev" || len(f.cache.deleted) != 0 {
+		t.Fatal("a rejected change was applied")
+	}
+}
+
+func TestAdminsCannotRemoveTheirOwnAdminRole(t *testing.T) {
+	f := accessFixture(t)
+	_, err := f.svc.SetUserRoles(ctx, input.SetUserRolesRequest{ID: adminID, ActorID: adminID, RoleIDs: []string{devRoleID}})
+	if !errors.Is(err, ErrCannotRemoveOwnAdmin) {
+		t.Fatalf("err = %v, want ErrCannotRemoveOwnAdmin", err)
+	}
+	if roleNames(f.repo.users[adminID]) != "Admin" {
+		t.Fatal("the admin lost the Admin role")
+	}
+	if u, err := f.svc.SetUserRoles(ctx, input.SetUserRolesRequest{ID: adminID, ActorID: adminID, RoleIDs: []string{adminRoleID, devRoleID}}); err != nil || roleNames(u) != "Admin,Dev" {
+		t.Fatalf("keeping Admin: %+v, %v", u, err)
+	}
+	f.repo.users[aliceID].Roles = []dtos.RoleRefDto{roleCatalog[adminRoleID]}
+	if _, err := f.svc.SetUserRoles(ctx, input.SetUserRolesRequest{ID: aliceID, ActorID: adminID, RoleIDs: nil}); err != nil {
+		t.Fatalf("removing someone else's Admin role: %v", err)
+	}
+}
+
+func TestGrantingAPermissionAddsOrExtendsIt(t *testing.T) {
+	f := accessFixture(t)
+	grants, err := f.svc.GrantUserPermission(ctx, input.GrantUserPermissionRequest{ID: aliceID, PermissionID: usersReadID, ExpiresAt: fixedNow.Add(time.Hour)})
+	if err != nil || len(grants) != 1 || grants[0].Name != "users:read" {
+		t.Fatalf("grants = %+v, %v", grants, err)
+	}
+	grants, err = f.svc.GrantUserPermission(ctx, input.GrantUserPermissionRequest{ID: aliceID, PermissionID: usersReadID, ExpiresAt: fixedNow.Add(48 * time.Hour)})
+	if err != nil || len(grants) != 1 || !grants[0].ExpiresAt.Equal(fixedNow.Add(48*time.Hour)) {
+		t.Fatalf("re-granted = %+v, %v", grants, err)
+	}
+	if len(f.cache.deleted) != 2 || f.cache.deleted[1] != aliceID {
+		t.Fatalf("cached access cleared for %v", f.cache.deleted)
+	}
+}
+
+func TestGrantingAPermissionValidates(t *testing.T) {
+	f := accessFixture(t)
+	cases := []struct {
+		name string
+		req  input.GrantUserPermissionRequest
+		want error
+	}{
+		{"no expiry", input.GrantUserPermissionRequest{ID: aliceID, PermissionID: usersReadID}, ErrInvalidInput},
+		{"expiry now", input.GrantUserPermissionRequest{ID: aliceID, PermissionID: usersReadID, ExpiresAt: fixedNow}, ErrInvalidInput},
+		{"expiry past", input.GrantUserPermissionRequest{ID: aliceID, PermissionID: usersReadID, ExpiresAt: fixedNow.Add(-time.Minute)}, ErrInvalidInput},
+		{"unknown permission", input.GrantUserPermissionRequest{ID: aliceID, PermissionID: otherID, ExpiresAt: fixedNow.Add(time.Hour)}, ErrUnknownPermission},
+		{"bad permission id", input.GrantUserPermissionRequest{ID: aliceID, PermissionID: "x", ExpiresAt: fixedNow.Add(time.Hour)}, ErrUnknownPermission},
+		{"unknown user", input.GrantUserPermissionRequest{ID: otherID, PermissionID: usersReadID, ExpiresAt: fixedNow.Add(time.Hour)}, ErrUserNotFound},
+	}
+	for _, c := range cases {
+		if _, err := f.svc.GrantUserPermission(ctx, c.req); !errors.Is(err, c.want) {
+			t.Errorf("%s: err = %v, want %v", c.name, err, c.want)
+		}
+	}
+	if len(f.repo.users[aliceID].Permissions) != 0 || len(f.cache.deleted) != 0 {
+		t.Fatal("a rejected grant was stored")
+	}
+}
+
+func TestRevokingAPermission(t *testing.T) {
+	f := accessFixture(t)
+	f.repo.users[aliceID].Permissions = []dtos.GrantDto{
+		{PermissionID: usersReadID, Name: "users:read", ExpiresAt: fixedNow.Add(time.Hour)},
+		{PermissionID: rolesReadID, Name: "roles:read", ExpiresAt: fixedNow.Add(time.Hour)},
+	}
+	grants, err := f.svc.RevokeUserPermission(ctx, input.RevokeUserPermissionRequest{ID: aliceID, PermissionID: usersReadID})
+	if err != nil || len(grants) != 1 || grants[0].Name != "roles:read" {
+		t.Fatalf("grants = %+v, %v", grants, err)
+	}
+	if len(f.cache.deleted) != 1 || f.cache.deleted[0] != aliceID {
+		t.Fatalf("cached access cleared for %v", f.cache.deleted)
+	}
+	if _, err := f.svc.RevokeUserPermission(ctx, input.RevokeUserPermissionRequest{ID: aliceID, PermissionID: usersReadID}); err != nil {
+		t.Fatalf("revoking twice: %v", err)
+	}
+	if _, err := f.svc.ListUserPermissions(ctx, input.ListUserPermissionsRequest{ID: otherID}); !errors.Is(err, ErrUserNotFound) {
+		t.Fatalf("unknown user: err = %v", err)
 	}
 }

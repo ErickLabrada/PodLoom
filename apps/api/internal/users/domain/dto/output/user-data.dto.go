@@ -10,7 +10,19 @@ type UserData struct {
 	Names              string
 	LastNames          string
 	ProfilePictureUrl  string
-	Roles              []string
+	Roles              []RoleData
+	Permissions        []GrantData
 	MustChangePassword bool
 	CreatedAt          time.Time
+}
+
+type RoleData struct {
+	ID   string
+	Name string
+}
+
+type GrantData struct {
+	PermissionID string
+	Name         string
+	ExpiresAt    time.Time
 }

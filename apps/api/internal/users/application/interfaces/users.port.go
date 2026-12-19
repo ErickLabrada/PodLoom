@@ -12,6 +12,10 @@ type UsersInterface interface {
 	GetUser(ctx context.Context, req input.GetUserRequest) (*dtos.UserDto, error)
 	CreateUser(ctx context.Context, req input.CreateUserRequest) (*dtos.CreatedUserDto, error)
 	DeleteUser(ctx context.Context, req input.DeleteUserRequest) error
+	SetUserRoles(ctx context.Context, req input.SetUserRolesRequest) (*dtos.UserDto, error)
+	ListUserPermissions(ctx context.Context, req input.ListUserPermissionsRequest) ([]dtos.GrantDto, error)
+	GrantUserPermission(ctx context.Context, req input.GrantUserPermissionRequest) ([]dtos.GrantDto, error)
+	RevokeUserPermission(ctx context.Context, req input.RevokeUserPermissionRequest) ([]dtos.GrantDto, error)
 	GetMe(ctx context.Context, req input.GetMeRequest) (*dtos.UserDto, error)
 	UpdateMe(ctx context.Context, req input.UpdateMeRequest) (*dtos.UserDto, error)
 	ChangePassword(ctx context.Context, req input.ChangePasswordRequest) error

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Session } from '../api/auth'
 import Avatar from '../components/Avatar'
-import { CloseIcon, FileTextIcon, GitPullRequestIcon, HouseIcon, LayoutGridIcon, LogOutIcon, MenuIcon, UsersIcon } from '../components/icons'
+import { CloseIcon, FileTextIcon, GitPullRequestIcon, HouseIcon, LayoutGridIcon, LogOutIcon, MenuIcon, ShieldIcon, UsersIcon } from '../components/icons'
 import Logo from '../components/Logo'
 import { REPO_URL } from '../constants'
 import { useMediaQuery } from '../hooks/useMediaQuery'
@@ -19,7 +19,7 @@ type Props = {
   children?: ReactNode
 }
 
-const titles: Record<Page, string> = { home: 'Home', users: 'Users', profile: 'Profile' }
+const titles: Record<Page, string> = { home: 'Home', users: 'Users', roles: 'Roles', profile: 'Profile' }
 
 const upcoming = [
   { label: 'Board', icon: <LayoutGridIcon size={16} /> },
@@ -71,10 +71,16 @@ export default function WorkspacePage({ session, onLogout, actions, page = 'home
 
   const nav: { page: Page; label: string; icon: ReactNode }[] = [{ page: 'home', label: 'Home', icon: <HouseIcon size={16} /> }]
   if (session.permissions.includes('users:read')) nav.push({ page: 'users', label: 'Users', icon: <UsersIcon size={16} /> })
+  if (session.permissions.includes('roles:read')) nav.push({ page: 'roles', label: 'Roles', icon: <ShieldIcon size={16} /> })
 
   async function handleLogout() {
     setLeaving(true)
-    await onLogout()
+    try {
+      await onLogout()
+    } finally {
+      // Still here when logging out was cancelled (unsaved changes kept).
+      setLeaving(false)
+    }
   }
 
   return (
