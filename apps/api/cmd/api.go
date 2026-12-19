@@ -7,6 +7,8 @@ import (
 	"time"
 
 	authHandler "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/infrastructure"
+	commonHandler "github.com/ErickLabrada/PodLoom/apps/api/internal/common/infrastructure/http"
+	usersHandler "github.com/ErickLabrada/PodLoom/apps/api/internal/users/infrastructure"
 
 	"github.com/ErickLabrada/PodLoom/apps/api/internal/common/infrastructure"
 	"github.com/go-chi/chi/v5"
@@ -19,7 +21,7 @@ func (app *application) mount() http.Handler {
 
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   []string{"http://localhost:5173"},
-		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
 		AllowCredentials: true,
 		MaxAge:           300,
@@ -83,6 +85,11 @@ func (app *application) mountServices(r *chi.Mux) error {
 	r.Get("/health", app.healthCheckHandler)
 
 	r.Mount(authHandler.Register(app.container))
+	r.Mount(usersHandler.Register(app.container))
+
+	if app.container.StaticDir != "" {
+		r.Handle("/static/*", http.StripPrefix("/static/", commonHandler.StaticHandler(app.container.StaticDir)))
+	}
 
 	return nil
 }

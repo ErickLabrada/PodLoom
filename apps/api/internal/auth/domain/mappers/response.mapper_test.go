@@ -5,16 +5,17 @@ import (
 	"reflect"
 	"testing"
 
+	dtos "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/domain/dto"
 	commonDtos "github.com/ErickLabrada/PodLoom/apps/api/internal/common/domain/dto"
 )
 
 func TestResponsesShareTheCommonBase(t *testing.T) {
 	want := commonDtos.BaseResponse{Success: true, Msg: "ok"}
 
-	if got := ToLoginResponse(true, "ok", "a", "id", "u", []string{"Dev"}).BaseResponse; got != want {
+	if got := ToLoginResponse(true, "ok", dtos.AuthTokensDto{AccessToken: "a", UserID: "id", Username: "u", Roles: []string{"Dev"}}).BaseResponse; got != want {
 		t.Errorf("login base = %+v, want %+v", got, want)
 	}
-	if got := ToRefreshResponse(true, "ok", "a", "id", "u", []string{"Dev"}).BaseResponse; got != want {
+	if got := ToRefreshResponse(true, "ok", dtos.AuthTokensDto{AccessToken: "a", UserID: "id", Username: "u", Roles: []string{"Dev"}}).BaseResponse; got != want {
 		t.Errorf("refresh base = %+v, want %+v", got, want)
 	}
 	if got := ToLogoutResponse(true, "ok").BaseResponse; got != want {
@@ -43,10 +44,10 @@ func TestResponseJSONKeepsTheFlatEnvelope(t *testing.T) {
 	}
 
 	withData := []string{"Success", "Msg", "Data"}
-	if got := keys(ToLoginResponse(true, "ok", "a", "id", "u", []string{"Dev"})); !reflect.DeepEqual(got, withData) {
+	if got := keys(ToLoginResponse(true, "ok", dtos.AuthTokensDto{AccessToken: "a", UserID: "id", Username: "u", Roles: []string{"Dev"}})); !reflect.DeepEqual(got, withData) {
 		t.Errorf("login keys = %v, want %v", got, withData)
 	}
-	if got := keys(ToRefreshResponse(true, "ok", "a", "id", "u", []string{"Dev"})); !reflect.DeepEqual(got, withData) {
+	if got := keys(ToRefreshResponse(true, "ok", dtos.AuthTokensDto{AccessToken: "a", UserID: "id", Username: "u", Roles: []string{"Dev"}})); !reflect.DeepEqual(got, withData) {
 		t.Errorf("refresh keys = %v, want %v", got, withData)
 	}
 	if got := keys(ToLogoutResponse(true, "ok")); !reflect.DeepEqual(got, []string{"Success", "Msg"}) {
@@ -56,10 +57,26 @@ func TestResponseJSONKeepsTheFlatEnvelope(t *testing.T) {
 
 func TestResponsesCarryRoles(t *testing.T) {
 	roles := []string{"Dev", "Intern"}
-	if got := ToLoginResponse(true, "ok", "a", "id", "u", roles).Data.Roles; !reflect.DeepEqual(got, roles) {
+	if got := ToLoginResponse(true, "ok", dtos.AuthTokensDto{Roles: roles}).Data.Roles; !reflect.DeepEqual(got, roles) {
 		t.Errorf("login roles = %v, want %v", got, roles)
 	}
-	if got := ToRefreshResponse(true, "ok", "a", "id", "u", roles).Data.Roles; !reflect.DeepEqual(got, roles) {
+	if got := ToRefreshResponse(true, "ok", dtos.AuthTokensDto{Roles: roles}).Data.Roles; !reflect.DeepEqual(got, roles) {
 		t.Errorf("refresh roles = %v, want %v", got, roles)
+	}
+}
+
+func TestLoginAndRefreshDataCarryAccessDetails(t *testing.T) {
+	tokens := dtos.AuthTokensDto{
+		MustChangePassword: true,
+		ProfilePictureUrl:  "https://cdn.test/a.png",
+		Permissions:        []string{"users:read"},
+	}
+	login := ToLoginResponse(true, "ok", tokens).Data
+	refresh := ToRefreshResponse(true, "ok", tokens).Data
+	if !login.MustChangePassword || login.ProfilePictureUrl != tokens.ProfilePictureUrl || !reflect.DeepEqual(login.Permissions, tokens.Permissions) {
+		t.Errorf("login data = %+v", login)
+	}
+	if !refresh.MustChangePassword || refresh.ProfilePictureUrl != tokens.ProfilePictureUrl || !reflect.DeepEqual(refresh.Permissions, tokens.Permissions) {
+		t.Errorf("refresh data = %+v", refresh)
 	}
 }

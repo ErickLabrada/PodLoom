@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -17,11 +18,13 @@ import (
 	dtos "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/domain/dto"
 	input "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/domain/dto/input"
 	mappers "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/domain/mappers"
+	commonInterfaces "github.com/ErickLabrada/PodLoom/apps/api/internal/common/application/interfaces"
 )
 
 type Service struct {
 	repository      interfaces.AuthRepository
 	cache           interfaces.CacheRepository
+	storage         commonInterfaces.StorageRepository
 	permissionGrace time.Duration
 	jwtSecret       string
 	accessTokenTTL  time.Duration
@@ -29,10 +32,11 @@ type Service struct {
 	now             func() time.Time
 }
 
-func NewService(jwtSecret string, accessTokenTTL time.Duration, refreshTokenTTL time.Duration, permissionGrace time.Duration, repository interfaces.AuthRepository, cache interfaces.CacheRepository) interfaces.AuthInterface {
+func NewService(jwtSecret string, accessTokenTTL time.Duration, refreshTokenTTL time.Duration, permissionGrace time.Duration, repository interfaces.AuthRepository, cache interfaces.CacheRepository, storage commonInterfaces.StorageRepository) interfaces.AuthInterface {
 	return &Service{
 		repository:      repository,
 		cache:           cache,
+		storage:         storage,
 		jwtSecret:       jwtSecret,
 		accessTokenTTL:  accessTokenTTL,
 		refreshTokenTTL: refreshTokenTTL,
@@ -72,7 +76,7 @@ func (s *Service) Login(ctx context.Context, req input.LoginRequest) (*dtos.Auth
 		return nil, err
 	}
 
-	return s.issueTokens(user)
+	return s.issueTokens(ctx, user)
 }
 
 func (s *Service) Refresh(ctx context.Context, req input.RefreshRequest) (*dtos.AuthTokensDto, error) {
@@ -104,7 +108,7 @@ func (s *Service) Refresh(ctx context.Context, req input.RefreshRequest) (*dtos.
 		return nil, err
 	}
 
-	return s.issueTokens(user)
+	return s.issueTokens(ctx, user)
 }
 
 func (s *Service) Logout(ctx context.Context, access dtos.TokenClaimsDto, req input.LogoutRequest) error {
@@ -184,6 +188,19 @@ func (s *Service) HasPermissions(ctx context.Context, userID string, permissions
 	return true, nil
 }
 
+// Read from the cached access, so clearing that cache (as the users module
+// does after a password change) applies the new flag on the next request.
+func (s *Service) MustChangePassword(ctx context.Context, userID string) (bool, error) {
+	access, err := s.userAccess(ctx, userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return access.MustChangePassword, nil
+}
+
 // The user's access is cached a little longer than an access token lives;
 // if it is gone while a token is still valid (another device logged out,
 // cache restarted) it is loaded again.
@@ -235,7 +252,12 @@ func (s *Service) role(ctx context.Context, id string) (*dtos.Role, error) {
 	return role, nil
 }
 
-func (s *Service) issueTokens(user *dtos.UserDto) (*dtos.AuthTokensDto, error) {
+func (s *Service) issueTokens(ctx context.Context, user *dtos.UserDto) (*dtos.AuthTokensDto, error) {
+	permissions, err := s.effectivePermissions(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+
 	accessToken, _, err := s.generateToken(user, dtos.AccessTokenType, s.accessTokenTTL)
 	if err != nil {
 		fmt.Println("Error generating AccessToken", err)
@@ -249,12 +271,15 @@ func (s *Service) issueTokens(user *dtos.UserDto) (*dtos.AuthTokensDto, error) {
 	}
 
 	return &dtos.AuthTokensDto{
-		UserID:           user.ID,
-		Username:         user.Username,
-		Roles:            roleNames(user.Roles),
-		AccessToken:      accessToken,
-		RefreshToken:     refreshToken,
-		RefreshExpiresAt: refreshExpiresAt,
+		UserID:             user.ID,
+		Username:           user.Username,
+		Roles:              roleNames(user.Roles),
+		Permissions:        permissions,
+		ProfilePictureUrl:  s.storage.URL(user.ProfilePictureKey),
+		MustChangePassword: user.MustChangePassword,
+		AccessToken:        accessToken,
+		RefreshToken:       refreshToken,
+		RefreshExpiresAt:   refreshExpiresAt,
 	}, nil
 }
 
@@ -327,4 +352,32 @@ func roleNames(roles []dtos.Role) []string {
 		names[i] = role.Name
 	}
 	return names
+}
+
+// Names of every permission the user holds now, from roles and unexpired
+// personal grants, sorted.
+func (s *Service) effectivePermissions(ctx context.Context, user *dtos.UserDto) ([]string, error) {
+	granted := map[string]bool{}
+	now := s.now()
+	for _, p := range user.Permissions {
+		if p.ExpiresAt.After(now) {
+			granted[p.Name] = true
+		}
+	}
+	for _, r := range user.Roles {
+		role, err := s.role(ctx, r.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range role.Permissions {
+			granted[p.Name] = true
+		}
+	}
+
+	names := make([]string, 0, len(granted))
+	for name := range granted {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names, nil
 }

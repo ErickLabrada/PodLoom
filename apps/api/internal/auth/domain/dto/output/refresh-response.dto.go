@@ -10,8 +10,11 @@ type RefreshResponse struct {
 }
 
 type RefreshData struct {
-	AccessToken string
-	UserID      string
-	Username    string
-	Roles       []string
+	AccessToken        string
+	UserID             string
+	Username           string
+	Roles              []string
+	Permissions        []string
+	ProfilePictureUrl  string
+	MustChangePassword bool
 }

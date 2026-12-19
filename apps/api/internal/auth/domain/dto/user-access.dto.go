@@ -5,4 +5,6 @@ type UserAccessDto struct {
 	UserID      string
 	Roles       []string
 	Permissions []Permission
+	// Set for an account still on the temporary password an admin gave it.
+	MustChangePassword bool
 }

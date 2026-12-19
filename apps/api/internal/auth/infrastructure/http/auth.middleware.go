@@ -2,17 +2,29 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 
 	interfaces "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/application/interfaces"
 	dtos "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/domain/dto"
+	commonMappers "github.com/ErickLabrada/PodLoom/apps/api/internal/common/domain/mappers"
 )
 
 type claimsKey struct{}
 
+// Accounts still on a temporary password get 403 until they change it; see
+// RequireAuthAllowingPasswordChange for the routes they may use meanwhile.
 func RequireAuth(service interfaces.AuthInterface) func(http.Handler) http.Handler {
+	return requireAuth(service, true)
+}
+
+func RequireAuthAllowingPasswordChange(service interfaces.AuthInterface) func(http.Handler) http.Handler {
+	return requireAuth(service, false)
+}
+
+func requireAuth(service interfaces.AuthInterface, blockPendingPasswordChange bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			token, ok := bearerToken(r)
@@ -25,6 +37,22 @@ func RequireAuth(service interfaces.AuthInterface) func(http.Handler) http.Handl
 			if err != nil {
 				writeAuthError(w, err)
 				return
+			}
+
+			if blockPendingPasswordChange {
+				must, err := service.MustChangePassword(r.Context(), claims.UserID)
+				if err != nil {
+					fmt.Println("password change check failed:", err)
+					http.Error(w, "internal server error", http.StatusInternalServerError)
+					return
+				}
+				if must {
+					w.Header().Set("Content-Type", "application/json")
+					w.Header().Set("Cache-Control", "no-store")
+					w.WriteHeader(http.StatusForbidden)
+					_ = json.NewEncoder(w).Encode(commonMappers.ToBaseResponse(false, "password change required"))
+					return
+				}
 			}
 
 			ctx := context.WithValue(r.Context(), claimsKey{}, *claims)

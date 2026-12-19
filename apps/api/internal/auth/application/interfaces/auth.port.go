@@ -13,4 +13,5 @@ type AuthInterface interface {
 	Logout(ctx context.Context, access dtos.TokenClaimsDto, req input.LogoutRequest) error
 	ValidateAccessToken(ctx context.Context, token string) (*dtos.TokenClaimsDto, error)
 	HasPermissions(ctx context.Context, userID string, permissions ...string) (bool, error)
+	MustChangePassword(ctx context.Context, userID string) (bool, error)
 }

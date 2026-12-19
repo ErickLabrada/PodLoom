@@ -11,8 +11,9 @@ func ToUserAccess(user *dtos.UserDto) dtos.UserAccessDto {
 	}
 
 	return dtos.UserAccessDto{
-		UserID:      user.ID,
-		Roles:       roles,
-		Permissions: user.Permissions,
+		UserID:             user.ID,
+		Roles:              roles,
+		Permissions:        user.Permissions,
+		MustChangePassword: user.MustChangePassword,
 	}
 }

@@ -21,7 +21,7 @@ describe('login', () => {
 
     const session = await login('dev@podloom.com', 'secret')
 
-    expect(session).toEqual({ accessToken: 'jwt', userId: 'user-1', username: 'dev', roles: ['Dev'] })
+    expect(session).toEqual({ accessToken: 'jwt', userId: 'user-1', username: 'dev', roles: ['Dev'], permissions: [], profilePictureUrl: '', mustChangePassword: false })
     expect(fetchMock).toHaveBeenCalledWith(`${API_URL}/auth/login`, {
       method: 'POST',
       credentials: 'include',
@@ -72,7 +72,7 @@ describe('refresh', () => {
     )
     vi.stubGlobal('fetch', fetchMock)
 
-    expect(await refresh()).toEqual({ accessToken: 'jwt', userId: 'user-1', username: 'dev', roles: ['Dev'] })
+    expect(await refresh()).toEqual({ accessToken: 'jwt', userId: 'user-1', username: 'dev', roles: ['Dev'], permissions: [], profilePictureUrl: '', mustChangePassword: false })
     expect(fetchMock).toHaveBeenCalledWith(`${API_URL}/auth/refresh`, {
       method: 'POST',
       credentials: 'include',
@@ -110,5 +110,27 @@ describe('logout', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
 
     await expect(logout('jwt')).resolves.toBeUndefined()
+  })
+})
+
+describe('session access details', () => {
+  it('carries permissions, the profile picture and the must-change flag', async () => {
+    const body = {
+      ...okBody,
+      Data: { ...okBody.Data, Permissions: ['users:read'], ProfilePictureUrl: 'http://localhost:8080/static/a.png', MustChangePassword: true },
+    }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(200, body)))
+
+    const session = await login('dev@podloom.com', 'secret')
+
+    expect(session.permissions).toEqual(['users:read'])
+    expect(session.profilePictureUrl).toBe('http://localhost:8080/static/a.png')
+    expect(session.mustChangePassword).toBe(true)
+  })
+
+  it('defaults to no permissions when the API sends null', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(200, { ...okBody, Data: { ...okBody.Data, Permissions: null } })))
+
+    expect((await login('dev@podloom.com', 'secret')).permissions).toEqual([])
   })
 })

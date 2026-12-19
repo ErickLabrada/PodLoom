@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -18,9 +18,9 @@ const sessionBody = {
 
 // Routes fetch calls by path; each handler returns a Response.
 function mockApi(handlers: Record<string, () => Response | Promise<Response>>) {
-  const fetchMock = vi.fn((url: string) => {
+  const fetchMock = vi.fn((url: string, init?: RequestInit) => {
     const path = new URL(url).pathname
-    const handler = handlers[path]
+    const handler = handlers[`${init?.method ?? 'GET'} ${path}`] ?? handlers[path]
     if (!handler) throw new Error(`unexpected request to ${path}`)
     return Promise.resolve(handler())
   })
@@ -104,5 +104,95 @@ describe('App', () => {
     expect(document.documentElement.dataset.theme).toBe('light')
     expect(localStorage.getItem('podloom-theme')).toBe('light')
     expect(screen.getByRole('button', { name: /switch to dark mode/i })).toBeInTheDocument()
+  })
+})
+
+const userData = (id: string, username: string, extra: Record<string, unknown> = {}) => ({
+  ID: id, Username: username, Email: username + '@podloom.com', Names: username, LastNames: 'PodLoom',
+  ProfilePictureUrl: '', Roles: ['Admin'], MustChangePassword: false, CreatedAt: '2026-12-18T00:00:00Z', ...extra,
+})
+
+const adminSession = {
+  ...sessionBody,
+  Data: { ...sessionBody.Data, UserID: 'u-admin', Username: 'admin', Roles: ['Admin'], Permissions: ['users:create', 'users:delete', 'users:read', 'users:update'] },
+}
+
+describe('App: must change password', () => {
+  it('asks for a new password before showing the workspace', async () => {
+    mockApi({
+      '/auth/refresh': () => jsonResponse(200, { ...sessionBody, Data: { ...sessionBody.Data, MustChangePassword: true } }),
+      'PUT /users/me/password': () => jsonResponse(200, { Success: true, Msg: 'Password Changed' }),
+    })
+    render(<App />)
+    const user = userEvent.setup()
+
+    expect(await screen.findByRole('heading', { name: 'Set a new password' })).toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: /sidebar/i })).not.toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('Temporary password'), 'Gen3rated!pass12')
+    await user.type(screen.getByLabelText('New password'), 'my-new-password')
+    await user.type(screen.getByLabelText('Confirm new password'), 'my-new-password')
+    await user.click(screen.getByRole('button', { name: 'Save and continue' }))
+
+    expect(await screen.findByRole('complementary', { name: /sidebar/i })).toBeInTheDocument()
+  })
+})
+
+describe('App: users page', () => {
+  it('opens Users from the sidebar and updates the address', async () => {
+    mockApi({
+      '/auth/refresh': () => jsonResponse(200, adminSession),
+      'GET /users': () => jsonResponse(200, { Success: true, Msg: 'ok', Data: { Users: [userData('u-admin', 'admin'), userData('u-dev', 'dev')], Total: 2, Limit: 100, Offset: 0 } }),
+    })
+    render(<App />)
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Users' }))
+
+    const table = await screen.findByRole('table', { name: 'Users' })
+    expect(within(table).getAllByRole('row')).toHaveLength(3)
+    expect(window.location.pathname).toBe('/users')
+  })
+
+  it('opens a direct link to /users', async () => {
+    window.history.replaceState(null, '', '/users')
+    mockApi({
+      '/auth/refresh': () => jsonResponse(200, adminSession),
+      'GET /users': () => jsonResponse(200, { Success: true, Msg: 'ok', Data: { Users: [], Total: 0, Limit: 100, Offset: 0 } }),
+    })
+    render(<App />)
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Users' })).toBeInTheDocument()
+  })
+
+  it('sends people without access back home', async () => {
+    window.history.replaceState(null, '', '/users')
+    mockApi({ '/auth/refresh': () => jsonResponse(200, sessionBody) })
+    render(<App />)
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Home' })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/')
+  })
+})
+
+describe('App: profile', () => {
+  it('shows profile changes in the sidebar', async () => {
+    mockApi({
+      '/auth/refresh': () => jsonResponse(200, sessionBody),
+      'GET /users/me': () => jsonResponse(200, { Success: true, Msg: 'ok', Data: userData('user-1', 'dev') }),
+      'PATCH /users/me': () => jsonResponse(200, { Success: true, Msg: 'ok', Data: userData('user-1', 'developer') }),
+    })
+    render(<App />)
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: /open your profile/i }))
+    const field = await screen.findByLabelText('Username')
+    await user.clear(field)
+    await user.type(field, 'developer')
+    await user.click(screen.getByRole('button', { name: 'Save details' }))
+
+    const sidebar = screen.getByRole('complementary', { name: /sidebar/i })
+    await waitFor(() => expect(within(sidebar).getByText('developer')).toBeInTheDocument())
+    expect(window.location.pathname).toBe('/profile')
   })
 })

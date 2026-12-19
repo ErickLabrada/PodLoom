@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"reflect"
 	"sync"
 	"testing"
@@ -191,7 +192,7 @@ func newFixture(t *testing.T) fixture {
 			reviewerID: {"project:read", "review:approve"},
 		},
 	}
-	svc := NewService("test-secret", testAccessTTL, testRefreshTTL, testGrace, repo, repository.NewCacheRepository(c)).(*Service)
+	svc := NewService("test-secret", testAccessTTL, testRefreshTTL, testGrace, repo, repository.NewCacheRepository(c), fakeStorage{}).(*Service)
 	svc.now = now
 	return fixture{svc: svc, repo: repo, cache: c, clock: &clock}
 }
@@ -558,5 +559,83 @@ func TestLoginAndRefreshReturnRoleNames(t *testing.T) {
 	}
 	if !reflect.DeepEqual(refreshed.Roles, want) {
 		t.Fatalf("refresh roles = %v, want %v", refreshed.Roles, want)
+	}
+}
+
+type fakeStorage struct{}
+
+func (fakeStorage) Put(context.Context, string, io.Reader, int64, string) error { return nil }
+func (fakeStorage) Delete(context.Context, string) error                        { return nil }
+func (fakeStorage) URL(key string) string {
+	if key == "" {
+		return ""
+	}
+	return "https://cdn.test/" + key
+}
+
+func TestLoginAndRefreshReturnEffectivePermissions(t *testing.T) {
+	f := newFixture(t)
+	tokens := f.login(t)
+
+	want := []string{"board:admin", "project:read", "review:approve", "task:write"}
+	if !reflect.DeepEqual(tokens.Permissions, want) {
+		t.Fatalf("login permissions = %v, want %v", tokens.Permissions, want)
+	}
+
+	refreshed, err := f.svc.Refresh(context.Background(), input.RefreshRequest{RefreshToken: tokens.RefreshToken})
+	if err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if !reflect.DeepEqual(refreshed.Permissions, want) {
+		t.Fatalf("refresh permissions = %v, want %v", refreshed.Permissions, want)
+	}
+}
+
+func TestLoginReturnsAvatarUrlAndPasswordFlag(t *testing.T) {
+	f := newFixture(t)
+	tokens := f.login(t)
+	if tokens.ProfilePictureUrl != "" || tokens.MustChangePassword {
+		t.Fatalf("without avatar or flag: url %q, must change %v", tokens.ProfilePictureUrl, tokens.MustChangePassword)
+	}
+
+	f.repo.users[aliceID].ProfilePictureKey = "avatars/alice/a.png"
+	f.repo.users[aliceID].MustChangePassword = true
+	tokens = f.login(t)
+	if tokens.ProfilePictureUrl != "https://cdn.test/avatars/alice/a.png" || !tokens.MustChangePassword {
+		t.Fatalf("url %q, must change %v", tokens.ProfilePictureUrl, tokens.MustChangePassword)
+	}
+}
+
+// Password change required
+
+func TestMustChangePasswordFollowsTheUser(t *testing.T) {
+	f := newFixture(t)
+	f.repo.users[aliceID].MustChangePassword = true
+	f.login(t)
+
+	if !f.userAccess(t).MustChangePassword {
+		t.Fatal("the cached user access must carry the must-change flag")
+	}
+	must, err := f.svc.MustChangePassword(context.Background(), aliceID)
+	if err != nil || !must {
+		t.Fatalf("MustChangePassword = %v, %v; want true", must, err)
+	}
+
+	// The users module clears the cached access after a password change.
+	f.repo.users[aliceID].MustChangePassword = false
+	if err := f.cache.Delete(context.Background(), userKey); err != nil {
+		t.Fatal(err)
+	}
+	must, err = f.svc.MustChangePassword(context.Background(), aliceID)
+	if err != nil || must {
+		t.Fatalf("after the change MustChangePassword = %v, %v; want false", must, err)
+	}
+}
+
+func TestMustChangePasswordForUnknownUserIsFalse(t *testing.T) {
+	f := newFixture(t)
+	must, err := f.svc.MustChangePassword(context.Background(), "99999999-9999-4999-8999-999999999999")
+	if err != nil || must {
+		t.Fatalf("MustChangePassword = %v, %v; want false, nil", must, err)
 	}
 }

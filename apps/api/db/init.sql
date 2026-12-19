@@ -5,7 +5,9 @@ CREATE TABLE IF NOT EXISTS users (
     password TEXT NOT NULL,
     names TEXT NOT NULL,
     last_names TEXT NOT NULL,
-    profile_picture_url TEXT,
+    -- Storage key of the avatar (the storage adapter builds its URL).
+    profile_picture_key TEXT,
+    must_change_password BOOLEAN NOT NULL DEFAULT false,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );

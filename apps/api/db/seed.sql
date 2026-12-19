@@ -27,3 +27,16 @@ FROM (VALUES
 ) AS seed(username, role_name)
 JOIN users u ON u.username = seed.username
 JOIN roles r ON r.name = seed.role_name;
+
+-- First permissions: user management, Admin only.
+INSERT INTO permissions (name, description) VALUES
+    ('users:read', 'List and view users'),
+    ('users:create', 'Create users'),
+    ('users:update', 'Edit other users'),
+    ('users:delete', 'Delete users');
+
+INSERT INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id
+FROM roles r
+JOIN permissions p ON p.name IN ('users:read', 'users:create', 'users:update', 'users:delete')
+WHERE r.name = 'Admin';

@@ -53,3 +53,6 @@ CREDITS.md
 DEVELOPMENT.md
 
 .claude
+
+# Local file storage (profile pictures) when S3 is not configured
+apps/api/storage/

@@ -41,7 +41,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	setRefreshCookie(w, tokens.RefreshToken, tokens.RefreshExpiresAt)
-	writeJSON(w, mappers.ToLoginResponse(true, "Access Granted", tokens.AccessToken, tokens.UserID, tokens.Username, tokens.Roles))
+	writeJSON(w, mappers.ToLoginResponse(true, "Access Granted", *tokens))
 }
 
 func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +59,7 @@ func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
 	}
 
 	setRefreshCookie(w, tokens.RefreshToken, tokens.RefreshExpiresAt)
-	writeJSON(w, mappers.ToRefreshResponse(true, "Token Refreshed", tokens.AccessToken, tokens.UserID, tokens.Username, tokens.Roles))
+	writeJSON(w, mappers.ToRefreshResponse(true, "Token Refreshed", *tokens))
 }
 
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {

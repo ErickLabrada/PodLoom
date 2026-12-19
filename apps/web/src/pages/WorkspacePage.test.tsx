@@ -5,7 +5,7 @@ import type { Session } from '../api/auth'
 import { DEFAULT_AVATAR_URL } from '../constants'
 import WorkspacePage from './WorkspacePage'
 
-const session: Session = { accessToken: 'jwt', userId: 'user-1', username: 'dev', roles: ['Dev', 'Intern'] }
+const session: Session = { accessToken: 'jwt', userId: 'user-1', username: 'dev', roles: ['Dev', 'Intern'], permissions: [], profilePictureUrl: '', mustChangePassword: false }
 
 function setup(overrides: Partial<Session> = {}) {
   const onLogout = vi.fn().mockResolvedValue(undefined)
@@ -180,5 +180,55 @@ describe('WorkspacePage navigation and content', () => {
       'href',
       'https://github.com/ErickLabrada/PodLoom',
     )
+  })
+})
+
+describe('WorkspacePage navigation', () => {
+  function renderPage(overrides: Partial<Session> = {}, page: 'home' | 'users' | 'profile' = 'home') {
+    const onNavigate = vi.fn()
+    render(
+      <WorkspacePage session={{ ...session, ...overrides }} page={page} onNavigate={onNavigate} onLogout={vi.fn()}>
+        <p>Page content</p>
+      </WorkspacePage>,
+    )
+    return { onNavigate, user: userEvent.setup() }
+  }
+
+  it('shows Users only to people who can read users', () => {
+    renderPage()
+    expect(screen.queryByRole('button', { name: 'Users' })).not.toBeInTheDocument()
+  })
+
+  it('opens Users from the sidebar', async () => {
+    const { onNavigate, user } = renderPage({ permissions: ['users:read'] })
+    await user.click(screen.getByRole('button', { name: 'Users' }))
+    expect(onNavigate).toHaveBeenCalledWith('users')
+  })
+
+  it('marks the current page and titles it', () => {
+    renderPage({ permissions: ['users:read'] }, 'users')
+    expect(screen.getByRole('button', { name: 'Users' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('button', { name: 'Home' })).not.toHaveAttribute('aria-current')
+    expect(screen.getByRole('heading', { level: 1, name: 'Users' })).toBeInTheDocument()
+    expect(screen.getByText('Page content')).toBeInTheDocument()
+  })
+
+  it('opens the profile from the user row', async () => {
+    const { onNavigate, user } = renderPage()
+    await user.click(screen.getByRole('button', { name: /open your profile/i }))
+    expect(onNavigate).toHaveBeenCalledWith('profile')
+  })
+
+  it('shows the uploaded profile picture, then the default one, then the initial', () => {
+    renderPage({ profilePictureUrl: 'http://localhost:8080/static/avatars/u/a.png' })
+    const avatar = screen.getByRole('img', { name: 'dev' })
+    expect(avatar).toHaveAttribute('src', 'http://localhost:8080/static/avatars/u/a.png')
+
+    fireEvent.error(avatar)
+    expect(screen.getByRole('img', { name: 'dev' })).toHaveAttribute('src', DEFAULT_AVATAR_URL)
+
+    fireEvent.error(screen.getByRole('img', { name: 'dev' }))
+    expect(screen.queryByRole('img', { name: 'dev' })).not.toBeInTheDocument()
+    expect(screen.getByText('D')).toBeInTheDocument()
   })
 })

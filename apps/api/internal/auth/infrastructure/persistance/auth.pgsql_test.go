@@ -65,8 +65,8 @@ func newTestRepository(t *testing.T) (*Repository, testIDs) {
 	t.Cleanup(cleanup)
 
 	ids := testIDs{
-		user: id(`INSERT INTO users (username, email, password, names, last_names, profile_picture_url)
-			VALUES ('it-user', 'It.User@PodLoom.test', 'hash', 'It', 'User', 'https://example.test/it.png') RETURNING id::text`),
+		user: id(`INSERT INTO users (username, email, password, names, last_names, profile_picture_key, must_change_password)
+			VALUES ('it-user', 'It.User@PodLoom.test', 'hash', 'It', 'User', 'avatars/it/a.png', true) RETURNING id::text`),
 		dev:    id(`INSERT INTO roles (name) VALUES ('it-dev') RETURNING id::text`),
 		review: id(`INSERT INTO roles (name) VALUES ('it-review') RETURNING id::text`),
 		empty:  id(`INSERT INTO roles (name) VALUES ('it-empty') RETURNING id::text`),
@@ -98,8 +98,8 @@ func TestGetUserLoadsProfileRolesAndUnexpiredPermissions(t *testing.T) {
 	if u.Username != "it-user" || u.Email != "It.User@PodLoom.test" || u.Names != "It" || u.LastNames != "User" {
 		t.Fatalf("profile = %+v", u)
 	}
-	if u.ProfilePictureUrl != "https://example.test/it.png" {
-		t.Fatalf("profile picture = %q", u.ProfilePictureUrl)
+	if u.ProfilePictureKey != "avatars/it/a.png" || !u.MustChangePassword {
+		t.Fatalf("profile picture key = %q, must change = %v", u.ProfilePictureKey, u.MustChangePassword)
 	}
 
 	if len(u.Roles) != 2 || u.Roles[0].Name != "it-dev" || u.Roles[1].Name != "it-review" {

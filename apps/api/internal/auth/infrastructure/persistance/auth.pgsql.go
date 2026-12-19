@@ -19,7 +19,7 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 }
 
 const selectUser = `
-        SELECT id::text, username, email, password, names, last_names, COALESCE(profile_picture_url, '')
+        SELECT id::text, username, email, password, names, last_names, COALESCE(profile_picture_key, ''), must_change_password
         FROM users
     `
 
@@ -35,7 +35,7 @@ func (r *Repository) getUser(ctx context.Context, query string, arg string) (*dt
 	var u dtos.UserDto
 
 	err := r.db.QueryRow(ctx, query, arg).Scan(
-		&u.ID, &u.Username, &u.Email, &u.Password, &u.Names, &u.LastNames, &u.ProfilePictureUrl,
+		&u.ID, &u.Username, &u.Email, &u.Password, &u.Names, &u.LastNames, &u.ProfilePictureKey, &u.MustChangePassword,
 	)
 	if err != nil {
 		return nil, err

@@ -16,12 +16,15 @@ import (
 
 func testTokens() *dtos.AuthTokensDto {
 	return &dtos.AuthTokensDto{
-		UserID:           testUserID,
-		Username:         "alice",
-		Roles:            []string{"Dev", "Reviewer"},
-		AccessToken:      "new-access",
-		RefreshToken:     "new-refresh",
-		RefreshExpiresAt: time.Now().Add(time.Hour),
+		UserID:             testUserID,
+		Username:           "alice",
+		Roles:              []string{"Dev", "Reviewer"},
+		Permissions:        []string{"users:read"},
+		ProfilePictureUrl:  "https://cdn.test/a.png",
+		MustChangePassword: true,
+		AccessToken:        "new-access",
+		RefreshToken:       "new-refresh",
+		RefreshExpiresAt:   time.Now().Add(time.Hour),
 	}
 }
 
@@ -61,7 +64,7 @@ func TestLoginRespondsWithLoginResponse(t *testing.T) {
 		t.Fatalf("service got %+v", svc.loginReq)
 	}
 	res := decode[output.LoginResponse](t, rec)
-	if !res.Success || res.Data.AccessToken != "new-access" || res.Data.UserID != testUserID || res.Data.Username != "alice" || !reflect.DeepEqual(res.Data.Roles, []string{"Dev", "Reviewer"}) {
+	if !res.Success || res.Data.AccessToken != "new-access" || res.Data.UserID != testUserID || res.Data.Username != "alice" || !reflect.DeepEqual(res.Data.Roles, []string{"Dev", "Reviewer"}) || !reflect.DeepEqual(res.Data.Permissions, []string{"users:read"}) || res.Data.ProfilePictureUrl != "https://cdn.test/a.png" || !res.Data.MustChangePassword {
 		t.Fatalf("body = %+v", res)
 	}
 	if c := cookieNamed(rec, "refresh_token"); c == nil || c.Value != "new-refresh" || !c.HttpOnly {
@@ -88,7 +91,7 @@ func TestRefreshRespondsWithRefreshResponse(t *testing.T) {
 	if !res.Success || res.Msg == "" {
 		t.Fatalf("envelope = %+v", res)
 	}
-	if res.Data.AccessToken != "new-access" || res.Data.UserID != testUserID || res.Data.Username != "alice" || !reflect.DeepEqual(res.Data.Roles, []string{"Dev", "Reviewer"}) {
+	if res.Data.AccessToken != "new-access" || res.Data.UserID != testUserID || res.Data.Username != "alice" || !reflect.DeepEqual(res.Data.Roles, []string{"Dev", "Reviewer"}) || !reflect.DeepEqual(res.Data.Permissions, []string{"users:read"}) || res.Data.ProfilePictureUrl != "https://cdn.test/a.png" || !res.Data.MustChangePassword {
 		t.Fatalf("data = %+v", res.Data)
 	}
 	if c := cookieNamed(rec, "refresh_token"); c == nil || c.Value != "new-refresh" {

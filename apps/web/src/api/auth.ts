@@ -5,6 +5,9 @@ export type Session = {
   userId: string
   username: string
   roles: string[]
+  permissions: string[]
+  profilePictureUrl: string
+  mustChangePassword: boolean
 }
 
 export type AuthErrorKind = 'invalid-credentials' | 'network' | 'server'
@@ -22,7 +25,15 @@ export class AuthError extends Error {
 type SessionResponse = {
   Success: boolean
   Msg: string
-  Data: { AccessToken: string; UserID: string; Username: string; Roles?: string[] | null }
+  Data: {
+    AccessToken: string
+    UserID: string
+    Username: string
+    Roles?: string[] | null
+    Permissions?: string[] | null
+    ProfilePictureUrl?: string
+    MustChangePassword?: boolean
+  }
 }
 
 async function send(path: string, init: RequestInit): Promise<Response> {
@@ -42,6 +53,9 @@ async function toSession(res: Response): Promise<Session> {
     userId: body.Data.UserID,
     username: body.Data.Username,
     roles: body.Data.Roles ?? [],
+    permissions: body.Data.Permissions ?? [],
+    profilePictureUrl: body.Data.ProfilePictureUrl ?? '',
+    mustChangePassword: body.Data.MustChangePassword ?? false,
   }
 }
 

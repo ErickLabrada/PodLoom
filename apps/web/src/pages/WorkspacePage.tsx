@@ -1,18 +1,25 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Session } from '../api/auth'
-import { CloseIcon, FileTextIcon, GitPullRequestIcon, HouseIcon, LayoutGridIcon, LogOutIcon, MenuIcon } from '../components/icons'
+import Avatar from '../components/Avatar'
+import { CloseIcon, FileTextIcon, GitPullRequestIcon, HouseIcon, LayoutGridIcon, LogOutIcon, MenuIcon, UsersIcon } from '../components/icons'
 import Logo from '../components/Logo'
-import { DEFAULT_AVATAR_URL, REPO_URL } from '../constants'
+import { REPO_URL } from '../constants'
 import { useMediaQuery } from '../hooks/useMediaQuery'
+import type { Page } from '../hooks/useRoute'
 
 export const SIDEBAR_STORAGE_KEY = 'podloom-sidebar'
 const NARROW_QUERY = '(max-width: 767px)'
 
 type Props = {
   session: Session
-  onLogout: () => Promise<void>
+  onLogout: () => Promise<void> | void
   actions?: ReactNode
+  page?: Page
+  onNavigate?: (page: Page) => void
+  children?: ReactNode
 }
+
+const titles: Record<Page, string> = { home: 'Home', users: 'Users', profile: 'Profile' }
 
 const upcoming = [
   { label: 'Board', icon: <LayoutGridIcon size={16} /> },
@@ -20,21 +27,7 @@ const upcoming = [
   { label: 'Reviews', icon: <GitPullRequestIcon size={16} /> },
 ]
 
-function Avatar({ username }: { username: string }) {
-  const [failed, setFailed] = useState(false)
-  if (failed) {
-    return (
-      <span className="avatar" aria-hidden="true" title={username}>
-        {username.slice(0, 1).toUpperCase()}
-      </span>
-    )
-  }
-  return (
-    <img className="avatar" src={DEFAULT_AVATAR_URL} alt={username} title={username} onError={() => setFailed(true)} referrerPolicy="no-referrer" />
-  )
-}
-
-export default function WorkspacePage({ session, onLogout, actions }: Props) {
+export default function WorkspacePage({ session, onLogout, actions, page = 'home', onNavigate, children }: Props) {
   const narrow = useMediaQuery(NARROW_QUERY)
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(SIDEBAR_STORAGE_KEY) === 'collapsed')
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -70,6 +63,14 @@ export default function WorkspacePage({ session, onLogout, actions }: Props) {
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [drawerOpen])
+
+  function go(next: Page) {
+    setDrawerOpen(false)
+    onNavigate?.(next)
+  }
+
+  const nav: { page: Page; label: string; icon: ReactNode }[] = [{ page: 'home', label: 'Home', icon: <HouseIcon size={16} /> }]
+  if (session.permissions.includes('users:read')) nav.push({ page: 'users', label: 'Users', icon: <UsersIcon size={16} /> })
 
   async function handleLogout() {
     setLeaving(true)
@@ -108,12 +109,21 @@ export default function WorkspacePage({ session, onLogout, actions }: Props) {
 
           <nav className="sidebar-nav" aria-label="Primary">
             <ul>
-              <li>
-                <button type="button" className="nav-item is-active" aria-current="page" aria-label={compact ? 'Home' : undefined} title={compact ? 'Home' : undefined}>
-                  <HouseIcon size={16} />
-                  {!compact && <span>Home</span>}
-                </button>
-              </li>
+              {nav.map((item) => (
+                <li key={item.page}>
+                  <button
+                    type="button"
+                    className={`nav-item${page === item.page ? ' is-active' : ''}`}
+                    aria-current={page === item.page ? 'page' : undefined}
+                    aria-label={compact ? item.label : undefined}
+                    title={compact ? item.label : undefined}
+                    onClick={() => go(item.page)}
+                  >
+                    {item.icon}
+                    {!compact && <span>{item.label}</span>}
+                  </button>
+                </li>
+              ))}
               {upcoming.map((item) => (
                 <li key={item.label}>
                   <button
@@ -141,15 +151,22 @@ export default function WorkspacePage({ session, onLogout, actions }: Props) {
           <div className="sidebar-spacer" />
 
           <div className="sidebar-footer">
-            <div className="sidebar-user">
-              <Avatar username={session.username} />
+            <button
+              type="button"
+              className={`sidebar-user${page === 'profile' ? ' is-active' : ''}`}
+              aria-label="Open your profile"
+              title="Your profile"
+              aria-current={page === 'profile' ? 'page' : undefined}
+              onClick={() => go('profile')}
+            >
+              <Avatar key={session.profilePictureUrl} name={session.username} src={session.profilePictureUrl} />
               {!compact && (
                 <div className="sidebar-user-text">
                   <span className="sidebar-username">{session.username}</span>
                   <span className="sidebar-roles">{session.roles.length ? session.roles.join(', ') : 'No roles'}</span>
                 </div>
               )}
-            </div>
+            </button>
             <button type="button" className="icon-button icon-button-quiet" onClick={handleLogout} disabled={leaving} aria-label="Log out" title="Log out">
               <LogOutIcon size={16} />
             </button>
@@ -165,10 +182,11 @@ export default function WorkspacePage({ session, onLogout, actions }: Props) {
               <MenuIcon size={16} />
             </button>
           )}
-          <h1 className="page-title">Home</h1>
+          <h1 className="page-title">{titles[page]}</h1>
           <div className="app-corner">{actions}</div>
         </div>
 
+        {children ?? (
         <section className="empty-state" aria-labelledby="empty-title">
           <span className="empty-icon" aria-hidden="true">
             <LayoutGridIcon size={20} />
@@ -179,6 +197,7 @@ export default function WorkspacePage({ session, onLogout, actions }: Props) {
             Follow progress on GitHub
           </a>
         </section>
+        )}
       </main>
     </div>
   )

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { AuthError, type Session } from '../api/auth'
 import LoginPage from './LoginPage'
 
-const session: Session = { accessToken: 'jwt', userId: 'user-1', username: 'dev', roles: ['Dev'] }
+const session: Session = { accessToken: 'jwt', userId: 'user-1', username: 'dev', roles: ['Dev'], permissions: [], profilePictureUrl: '', mustChangePassword: false }
 
 function setup(login = vi.fn().mockResolvedValue(session)) {
   const onLogin = vi.fn()

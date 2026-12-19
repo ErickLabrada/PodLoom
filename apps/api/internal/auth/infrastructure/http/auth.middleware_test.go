@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,8 @@ const testUserID = "6f1c2e4a-1b2c-4d5e-8f90-a1b2c3d4e5f6"
 
 type fakeService struct {
 	granted     map[string]bool
+	mustChange  bool
+	mustErr     error
 	err         error
 	checkedUser string
 
@@ -56,6 +59,10 @@ func (f *fakeService) ValidateAccessToken(_ context.Context, token string) (*dto
 		return nil, service.ErrInvalidToken
 	}
 	return &dtos.TokenClaimsDto{UserID: testUserID, Username: "alice", ID: "jti", Type: dtos.AccessTokenType, ExpiresAt: time.Now().Add(time.Minute)}, nil
+}
+
+func (f *fakeService) MustChangePassword(context.Context, string) (bool, error) {
+	return f.mustChange, f.mustErr
 }
 
 func (f *fakeService) HasPermissions(_ context.Context, username string, permissions ...string) (bool, error) {
@@ -124,5 +131,45 @@ func TestRequirePermissionWithoutRequireAuthIsUnauthorized(t *testing.T) {
 
 	if got := serve(t, h, "good"); got != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401 when no authenticated user is in the context", got)
+	}
+}
+
+func TestRequireAuthBlocksUntilPasswordIsChanged(t *testing.T) {
+	h := RequireAuth(&fakeService{mustChange: true})(okHandler())
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Authorization", "Bearer good")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	var body struct {
+		Success bool
+		Msg     string
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("body is not JSON: %q", rec.Body.String())
+	}
+	if body.Success || body.Msg != "password change required" {
+		t.Fatalf("body = %+v", body)
+	}
+}
+
+func TestRequireAuthAllowingPasswordChangeLetsTheUserThrough(t *testing.T) {
+	h := RequireAuthAllowingPasswordChange(&fakeService{mustChange: true})(okHandler())
+	if code := serve(t, h, "good"); code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", code)
+	}
+	if code := serve(t, h, "bad"); code != http.StatusUnauthorized {
+		t.Fatalf("bad token: status = %d, want 401", code)
+	}
+}
+
+func TestRequireAuthPasswordCheckFailureIsServerError(t *testing.T) {
+	h := RequireAuth(&fakeService{mustErr: errors.New("redis down")})(okHandler())
+	if code := serve(t, h, "good"); code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", code)
 	}
 }
