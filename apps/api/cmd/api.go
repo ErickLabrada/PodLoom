@@ -6,6 +6,12 @@ import (
 	"net/http"
 	"time"
 
+	authHandler "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/infrastructure"
+	commonHandler "github.com/ErickLabrada/PodLoom/apps/api/internal/common/infrastructure/http"
+	permissionsHandler "github.com/ErickLabrada/PodLoom/apps/api/internal/permissions/infrastructure"
+	rolesHandler "github.com/ErickLabrada/PodLoom/apps/api/internal/roles/infrastructure"
+	usersHandler "github.com/ErickLabrada/PodLoom/apps/api/internal/users/infrastructure"
+
 	"github.com/ErickLabrada/PodLoom/apps/api/internal/common/infrastructure"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -17,7 +23,7 @@ func (app *application) mount() http.Handler {
 
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   []string{"http://localhost:5173"},
-		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
 		AllowCredentials: true,
 		MaxAge:           300,
@@ -66,6 +72,12 @@ func (app *application) healthCheckHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	if err := app.container.Cache.Ping(ctx); err != nil {
+		fmt.Print("healthcheck failed")
+		http.Error(w, "cache unreachable", http.StatusServiceUnavailable)
+		return
+	}
+
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("OK"))
 }
@@ -73,6 +85,15 @@ func (app *application) healthCheckHandler(w http.ResponseWriter, r *http.Reques
 func (app *application) mountServices(r *chi.Mux) error {
 
 	r.Get("/health", app.healthCheckHandler)
+
+	r.Mount(authHandler.Register(app.container))
+	r.Mount(usersHandler.Register(app.container))
+	r.Mount(rolesHandler.Register(app.container))
+	r.Mount(permissionsHandler.Register(app.container))
+
+	if app.container.StaticDir != "" {
+		r.Handle("/static/*", http.StripPrefix("/static/", commonHandler.StaticHandler(app.container.StaticDir)))
+	}
 
 	return nil
 }

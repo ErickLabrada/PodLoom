@@ -1,0 +1,8 @@
+.env
+.env.*
+*.exe
+*.test
+*.out
+Dockerfile
+.dockerignore
+storage
