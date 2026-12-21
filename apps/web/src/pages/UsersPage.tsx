@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { groupPermissions, type Permission, type Role, type RolesApi } from '../api/roles'
 import { ApiError, type CreatedUser, type Grant, type NewUser, type User, type UsersApi } from '../api/users'
 import Avatar from '../components/Avatar'
+import CopyField from '../components/CopyField'
 import Dialog from '../components/Dialog'
 import DiscardChangesDialog from '../components/DiscardChangesDialog'
 import Field from '../components/Field'
 import { useUnsavedChanges } from '../hooks/useUnsavedChanges'
-import { CheckIcon, CopyIcon, KeyRoundIcon, PlusIcon, SearchIcon, TrashIcon, UsersIcon } from '../components/icons'
+import { KeyRoundIcon, PlusIcon, SearchIcon, TrashIcon, UsersIcon } from '../components/icons'
 import { emailError, hasErrors, requiredError, usernameError } from '../validation'
 
 type Props = {
@@ -341,19 +342,6 @@ function UserFormDialog({
 }
 
 function CreatedDialog({ created, onClose }: { created: CreatedUser; onClose: () => void }) {
-  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
-  const field = useRef<HTMLInputElement>(null)
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(created.password)
-      setCopyState('copied')
-    } catch {
-      field.current?.select()
-      setCopyState('failed')
-    }
-  }
-
   const { user } = created
   return (
     <Dialog title="User created" onClose={onClose}>
@@ -362,19 +350,7 @@ function CreatedDialog({ created, onClose }: { created: CreatedUser; onClose: ()
           Share this temporary password with <strong>{fullName(user)}</strong> (@{user.username}). It won't be shown again, and they'll be asked to change it when they first
           sign in.
         </p>
-        <div className="form-field">
-          <label htmlFor="created-password">Temporary password</label>
-          <div className="input-with-button">
-            <input ref={field} id="created-password" className="input input-mono" readOnly value={created.password} onFocus={(e) => e.target.select()} />
-            <button type="button" className="button" aria-label="Copy password" onClick={copy}>
-              {copyState === 'copied' ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
-              {copyState === 'copied' ? 'Copied' : 'Copy'}
-            </button>
-          </div>
-          <p className="field-hint" role="status">
-            {copyState === 'copied' ? 'Copied to the clipboard.' : copyState === 'failed' ? "Couldn't copy automatically. The password is selected in the field, so you can copy it from there." : ''}
-          </p>
-        </div>
+        <CopyField id="created-password" label="Temporary password" what="password" value={created.password} />
         <div className="dialog-actions">
           <button type="button" className="button button-primary" onClick={onClose}>
             Done

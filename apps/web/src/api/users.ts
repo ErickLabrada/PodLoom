@@ -110,6 +110,15 @@ export function createUsersApi(client: ApiClient) {
       await send('/users/me/password', json('PUT', { CurrentPassword: currentPassword, NewPassword: newPassword }))
     },
 
+    // The key is only ever returned here; the server keeps just a hash.
+    async generateApiKey(password: string): Promise<string> {
+      return (await data<{ ApiKey: string }>('/auth/api-key', json('POST', { Password: password }))).ApiKey
+    },
+
+    async deleteApiKey(password: string): Promise<void> {
+      await send('/auth/api-key', json('DELETE', { Password: password }))
+    },
+
     async uploadAvatar(file: File): Promise<User> {
       const form = new FormData()
       form.append('file', file)

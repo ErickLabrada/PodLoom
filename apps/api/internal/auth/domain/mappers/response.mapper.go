@@ -36,6 +36,19 @@ func ToRefreshResponse(success bool, msg string, tokens dtos.AuthTokensDto) outp
 	}
 }
 
+func ToGenerateApiKeyResponse(success bool, msg string, apiKey string) output.GenerateApiKeyResponse {
+	return output.GenerateApiKeyResponse{
+		BaseResponse: commonMappers.ToBaseResponse(success, msg),
+		Data:         output.GenerateApiKeyData{ApiKey: apiKey},
+	}
+}
+
+func ToDeleteApiKeyResponse(success bool, msg string) output.DeleteApiKeyResponse {
+	return output.DeleteApiKeyResponse{
+		BaseResponse: commonMappers.ToBaseResponse(success, msg),
+	}
+}
+
 func ToLogoutResponse(success bool, msg string) output.LogoutResponse {
 	return output.LogoutResponse{
 		BaseResponse: commonMappers.ToBaseResponse(success, msg),

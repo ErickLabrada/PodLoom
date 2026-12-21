@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react'
 import { ApiError, AVATAR_TYPES, validateAvatar, type ProfileChanges, type User, type UsersApi } from '../api/users'
 import Avatar from '../components/Avatar'
+import CopyField from '../components/CopyField'
+import Dialog from '../components/Dialog'
 import Field from '../components/Field'
 import { UploadIcon } from '../components/icons'
 import PasswordField from '../components/PasswordField'
@@ -8,7 +10,7 @@ import { useUnsavedChanges } from '../hooks/useUnsavedChanges'
 import { hasErrors, passwordErrors, requiredError, usernameError, type PasswordErrors } from '../validation'
 
 type Props = {
-  api: Pick<UsersApi, 'me' | 'updateMe' | 'changePassword' | 'uploadAvatar' | 'removeAvatar'>
+  api: Pick<UsersApi, 'me' | 'updateMe' | 'changePassword' | 'uploadAvatar' | 'removeAvatar' | 'generateApiKey' | 'deleteApiKey'>
   onUserChange: (user: User) => void
 }
 
@@ -99,6 +101,7 @@ export default function ProfilePage({ api, onUserChange }: Props) {
       </section>
       <DetailsSection me={me} api={api} onChange={update} />
       <PasswordSection api={api} />
+      <ApiKeySection api={api} />
     </div>
   )
 }
@@ -374,5 +377,156 @@ function PasswordSection({ api }: { api: Props['api'] }) {
         </div>
       </form>
     </section>
+  )
+}
+
+// Always this text: the page never asks the server about the key.
+const API_KEY_MASK = 'key-xxxxxxxxx'
+
+type ApiKeyDialog = { kind: 'generate' } | { kind: 'generated'; key: string } | { kind: 'delete' } | null
+
+function ApiKeySection({ api }: { api: Props['api'] }) {
+  const [dialog, setDialog] = useState<ApiKeyDialog>(null)
+  const [deleted, setDeleted] = useState(false)
+  const [notice, setNotice] = useNotice()
+  const close = () => setDialog(null)
+
+  return (
+    <section className="profile-section">
+      <SectionHead title="API key" description="Lets scripts and tools act as you. Send it in the api-key header. You can have one at a time." />
+      <div className="button-row">
+        {deleted ? <span className="muted api-key">No key</span> : <code className="api-key">{API_KEY_MASK}</code>}
+        <button type="button" className="button" onClick={() => setDialog({ kind: 'generate' })}>
+          Generate new key
+        </button>
+        {!deleted && (
+          <button type="button" className="button button-quiet-danger" onClick={() => setDialog({ kind: 'delete' })}>
+            Delete key
+          </button>
+        )}
+        <p className="notice" aria-live="polite">
+          {notice}
+        </p>
+      </div>
+      {dialog?.kind === 'generate' && (
+        <PasswordDialog
+          key="generate"
+          title="Generate a new API key?"
+          description="If you already have a key, it stops working right away."
+          submitLabel="Generate key"
+          busyLabel="Generating…"
+          onClose={close}
+          onSubmit={async (password) => {
+            const key = await api.generateApiKey(password)
+            setDeleted(false)
+            setDialog({ kind: 'generated', key })
+          }}
+        />
+      )}
+      {dialog?.kind === 'delete' && (
+        <PasswordDialog
+          key="delete"
+          title="Delete your API key?"
+          description="Anything using it stops working right away. This can't be undone."
+          submitLabel="Delete key"
+          busyLabel="Deleting…"
+          danger
+          onClose={close}
+          onSubmit={async (password) => {
+            await api.deleteApiKey(password)
+            setDeleted(true)
+            setDialog(null)
+            setNotice('API key deleted')
+          }}
+        />
+      )}
+      {dialog?.kind === 'generated' && (
+        <Dialog title="API key generated" onClose={close}>
+          <div className="dialog-form">
+            <p>Copy it now and keep it somewhere safe. It won't be shown again.</p>
+            <CopyField id="api-key" label="API key" what="API key" value={dialog.key} />
+            <div className="dialog-actions">
+              <button type="button" className="button button-primary" onClick={close}>
+                Done
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+    </section>
+  )
+}
+
+type PasswordDialogProps = {
+  title: string
+  description: string
+  submitLabel: string
+  busyLabel: string
+  danger?: boolean
+  onClose: () => void
+  onSubmit: (password: string) => Promise<void>
+}
+
+// Asks for the password again before a sensitive change.
+function PasswordDialog({ title, description, submitLabel, busyLabel, danger = false, onClose, onSubmit }: PasswordDialogProps) {
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [formError, setFormError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const field = useRef<HTMLInputElement>(null)
+  useEffect(() => field.current?.focus(), [])
+
+  function reject(text: string) {
+    setError(text)
+    field.current?.focus()
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    if (busy) return
+    setFormError('')
+    if (!password) return reject('Enter your password.')
+    setBusy(true)
+    try {
+      await onSubmit(password)
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 400) reject(err.message)
+      else setFormError(message(err))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog title={title} onClose={onClose} busy={busy}>
+      <form className="dialog-form" onSubmit={submit} noValidate>
+        <p>{description}</p>
+        {formError && (
+          <p className="form-alert" role="alert">
+            {formError}
+          </p>
+        )}
+        <PasswordField
+          id="api-key-password"
+          label="Your password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(value) => {
+            setPassword(value)
+            setError('')
+          }}
+          error={error}
+          ref={field}
+        />
+        <div className="dialog-actions">
+          <button type="button" className="button" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button type="submit" className={`button ${danger ? 'button-danger' : 'button-primary'}`} disabled={busy}>
+            {busy && <span className="spinner" aria-hidden="true" />}
+            {busy ? busyLabel : submitLabel}
+          </button>
+        </div>
+      </form>
+    </Dialog>
   )
 }

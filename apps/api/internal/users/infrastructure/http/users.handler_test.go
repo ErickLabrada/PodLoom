@@ -37,6 +37,15 @@ type fakeAuth struct {
 	mustChange  map[string]bool
 }
 
+func (f *fakeAuth) GenerateApiKey(context.Context, authInput.GenerateApiKeyRequest) (string, error) {
+	return "", errors.New("not used")
+}
+func (f *fakeAuth) DeleteApiKey(context.Context, authInput.DeleteApiKeyRequest) error {
+	return errors.New("not used")
+}
+func (f *fakeAuth) ValidateApiKey(context.Context, string) (*authDtos.TokenClaimsDto, error) {
+	return nil, errors.New("not used")
+}
 func (f *fakeAuth) MustChangePassword(_ context.Context, userID string) (bool, error) {
 	return f.mustChange[userID], nil
 }

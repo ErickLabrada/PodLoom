@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	service "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/application"
 	interfaces "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/application/interfaces"
 	input "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/domain/dto/input"
@@ -16,6 +18,8 @@ import (
 const (
 	refreshCookieName = "refresh_token"
 	refreshCookiePath = "/auth"
+
+	maxJSONBytes = 64 << 10
 )
 
 type Handler struct {
@@ -24,6 +28,16 @@ type Handler struct {
 
 func NewHandler(service interfaces.AuthInterface) *Handler {
 	return &Handler{service: service}
+}
+
+func Routes(h *Handler, auth interfaces.AuthInterface) http.Handler {
+	r := chi.NewRouter()
+	r.Post("/login", h.Login)
+	r.Post("/refresh", h.Refresh)
+	r.With(RequireSessionAllowingPasswordChange(auth)).Post("/logout", h.Logout)
+	r.With(RequireSession(auth)).Post("/api-key", h.GenerateApiKey)
+	r.With(RequireSession(auth)).Delete("/api-key", h.DeleteApiKey)
+	return r
 }
 
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
@@ -83,6 +97,55 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, mappers.ToLogoutResponse(true, "Logged Out"))
 }
 
+func (h *Handler) GenerateApiKey(w http.ResponseWriter, r *http.Request) {
+	claims, ok := ClaimsFromContext(r.Context())
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	var req input.GenerateApiKeyRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	req.UserID = claims.UserID
+
+	key, err := h.service.GenerateApiKey(r.Context(), req)
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	writeJSON(w, mappers.ToGenerateApiKeyResponse(true, "API Key Generated", key))
+}
+
+func (h *Handler) DeleteApiKey(w http.ResponseWriter, r *http.Request) {
+	claims, ok := ClaimsFromContext(r.Context())
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var req input.DeleteApiKeyRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	req.UserID = claims.UserID
+
+	if err := h.service.DeleteApiKey(r.Context(), req); err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	writeJSON(w, mappers.ToDeleteApiKeyResponse(true, "API Key Deleted"))
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBytes)
+	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
 func writeJSON(w http.ResponseWriter, res any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -120,8 +183,13 @@ func writeAuthError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, service.ErrInvalidCredentials),
 		errors.Is(err, service.ErrInvalidToken),
-		errors.Is(err, service.ErrTokenRevoked):
+		errors.Is(err, service.ErrTokenRevoked),
+		errors.Is(err, service.ErrInvalidApiKey):
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	case errors.Is(err, service.ErrWrongPassword):
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	case errors.Is(err, service.ErrNoApiKey):
+		http.Error(w, err.Error(), http.StatusNotFound)
 	default:
 		fmt.Println("auth error:", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)

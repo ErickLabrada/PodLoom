@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, MAX_AVATAR_BYTES, type User } from '../api/users'
@@ -21,6 +21,8 @@ function setup(current: User = me) {
     changePassword: vi.fn().mockResolvedValue(undefined),
     uploadAvatar: vi.fn(),
     removeAvatar: vi.fn(),
+    generateApiKey: vi.fn(),
+    deleteApiKey: vi.fn(),
   }
   const onUserChange = vi.fn()
   render(<ProfilePage api={api} onUserChange={onUserChange} />)
@@ -253,5 +255,112 @@ describe('profile picture', () => {
     setup()
     await screen.findByText('alice@podloom.com')
     expect(screen.queryByRole('button', { name: 'Remove picture' })).not.toBeInTheDocument()
+  })
+})
+
+describe('api key', () => {
+  const MASK = 'key-xxxxxxxxx'
+  const NEW_KEY = 'key-AbC123'
+
+  async function open(user: ReturnType<typeof userEvent.setup>, action: string, title: string) {
+    await user.click(await screen.findByRole('button', { name: action }))
+    return screen.getByRole('dialog', { name: title })
+  }
+  const openGenerate = (user: ReturnType<typeof userEvent.setup>) => open(user, 'Generate new key', 'Generate a new API key?')
+  const openDelete = (user: ReturnType<typeof userEvent.setup>) => open(user, 'Delete key', 'Delete your API key?')
+
+  it('shows a fixed mask without asking the server for a key', async () => {
+    const { api } = setup()
+    expect(await screen.findByText(MASK)).toBeInTheDocument()
+    expect(api.generateApiKey).not.toHaveBeenCalled()
+    expect(api.deleteApiKey).not.toHaveBeenCalled()
+  })
+
+  it('asks for the password before generating', async () => {
+    const { api, user } = setup()
+    const dialog = await openGenerate(user)
+    const password = within(dialog).getByLabelText('Your password')
+    expect(password).toHaveFocus()
+    expect(password).toHaveAttribute('type', 'password')
+
+    await user.click(within(dialog).getByRole('button', { name: 'Generate key' }))
+
+    expect(password).toHaveAccessibleDescription('Enter your password.')
+    expect(api.generateApiKey).not.toHaveBeenCalled()
+  })
+
+  it('shows the new key once, then only the mask', async () => {
+    const { api, user } = setup()
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText')
+    api.generateApiKey.mockResolvedValue(NEW_KEY)
+
+    const dialog = await openGenerate(user)
+    await user.type(within(dialog).getByLabelText('Your password'), 'secret{Enter}')
+
+    expect(api.generateApiKey).toHaveBeenCalledWith('secret')
+    const done = await screen.findByRole('dialog', { name: 'API key generated' })
+    expect(within(done).getByLabelText('API key')).toHaveValue(NEW_KEY)
+    expect(within(done).getByText(/won't be shown again/i)).toBeInTheDocument()
+
+    await user.click(within(done).getByRole('button', { name: 'Copy API key' }))
+    expect(writeText).toHaveBeenCalledWith(NEW_KEY)
+    expect(within(done).getByRole('status')).toHaveTextContent(/copied/i)
+
+    await user.click(within(done).getByRole('button', { name: 'Done' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByDisplayValue(NEW_KEY)).not.toBeInTheDocument()
+    expect(screen.getByText(MASK)).toBeInTheDocument()
+  })
+
+  it('puts a wrong password on the field and clears it on typing', async () => {
+    const { api, user } = setup()
+    api.generateApiKey.mockRejectedValue(new ApiError(400, 'Password is incorrect'))
+    const dialog = await openGenerate(user)
+    const password = within(dialog).getByLabelText('Your password')
+
+    await user.type(password, 'wrong{Enter}')
+    await waitFor(() => expect(password).toHaveAccessibleDescription('Password is incorrect'))
+    expect(password).toHaveFocus()
+
+    await user.type(password, 'x')
+    expect(password).not.toHaveAttribute('aria-invalid')
+  })
+
+  it('deletes the key after the password', async () => {
+    const { api, user } = setup()
+    api.deleteApiKey.mockResolvedValue(undefined)
+    const dialog = await openDelete(user)
+
+    await user.click(within(dialog).getByRole('button', { name: 'Delete key' }))
+    expect(api.deleteApiKey).not.toHaveBeenCalled()
+
+    await user.type(within(dialog).getByLabelText('Your password'), 'secret')
+    await user.click(within(dialog).getByRole('button', { name: 'Delete key' }))
+
+    expect(api.deleteApiKey).toHaveBeenCalledWith('secret')
+    expect(await screen.findByText('API key deleted')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByText(MASK)).not.toBeInTheDocument()
+    expect(screen.getByText('No key')).toBeInTheDocument()
+  })
+
+  it('says so when there is no key to delete', async () => {
+    const { api, user } = setup()
+    api.deleteApiKey.mockRejectedValue(new ApiError(404, "You don't have an api key"))
+    const dialog = await openDelete(user)
+    await user.type(within(dialog).getByLabelText('Your password'), 'secret{Enter}')
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent("You don't have an api key")
+  })
+
+  it('forgets the password when cancelled', async () => {
+    const { api, user } = setup()
+    const dialog = await openGenerate(user)
+    await user.type(within(dialog).getByLabelText('Your password'), 'secret')
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    expect(within(await openGenerate(user)).getByLabelText('Your password')).toHaveValue('')
+    expect(api.generateApiKey).not.toHaveBeenCalled()
   })
 })

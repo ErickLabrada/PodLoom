@@ -52,3 +52,19 @@ CREATE TABLE IF NOT EXISTS user_permissions (
 
 CREATE INDEX IF NOT EXISTS user_permissions_user_id_expires_at_idx
     ON user_permissions (user_id, expires_at);
+
+-- Only the SHA-256 of a key is stored. A new key deactivates the previous
+-- one, which stays here as history.
+CREATE TABLE IF NOT EXISTS api_keys (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    hashed_key TEXT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    last_used_at TIMESTAMP
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS api_keys_hashed_key_key ON api_keys (hashed_key);
+
+-- At most one active key per user.
+CREATE UNIQUE INDEX IF NOT EXISTS api_keys_active_user_id_key ON api_keys (user_id) WHERE active;

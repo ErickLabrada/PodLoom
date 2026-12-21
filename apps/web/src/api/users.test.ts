@@ -217,3 +217,24 @@ describe('users api: access', () => {
     expect(call.init.method).toBe('DELETE')
   })
 })
+
+describe('api key', () => {
+  it('sends the password to generate a key and returns it', async () => {
+    const { api, fetchMock } = setup([jsonResponse(200, { Success: true, Msg: 'ok', Data: { ApiKey: 'key-abc' } })])
+    expect(await api.generateApiKey('secret')).toBe('key-abc')
+    const { url, init, headers } = lastCall(fetchMock)
+    expect(url).toBe(`${API_URL}/auth/api-key`)
+    expect(init.method).toBe('POST')
+    expect(init.body).toBe(JSON.stringify({ Password: 'secret' }))
+    expect(headers.get('Authorization')).toBe('Bearer token')
+  })
+
+  it('sends the password to delete the key', async () => {
+    const { api, fetchMock } = setup([jsonResponse(200, { Success: true, Msg: 'ok' })])
+    await api.deleteApiKey('secret')
+    const { url, init } = lastCall(fetchMock)
+    expect(url).toBe(`${API_URL}/auth/api-key`)
+    expect(init.method).toBe('DELETE')
+    expect(init.body).toBe(JSON.stringify({ Password: 'secret' }))
+  })
+})

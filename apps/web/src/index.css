@@ -1424,6 +1424,12 @@ select.input {
   max-width: 320px;
 }
 
+.api-key {
+  margin-right: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+}
+
 /* ---------- Focused page (set a new password) ---------- */
 
 .focus-layout {

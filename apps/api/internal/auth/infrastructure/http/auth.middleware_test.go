@@ -29,6 +29,31 @@ type fakeService struct {
 	logoutReq    input.LogoutRequest
 	logoutClaims dtos.TokenClaimsDto
 	logoutCalled bool
+
+	newApiKey string
+	apiKeyReq input.GenerateApiKeyRequest
+	apiKeyErr error
+	deleteReq input.DeleteApiKeyRequest
+}
+
+func (f *fakeService) DeleteApiKey(_ context.Context, req input.DeleteApiKeyRequest) error {
+	f.deleteReq = req
+	return f.apiKeyErr
+}
+
+func (f *fakeService) GenerateApiKey(_ context.Context, req input.GenerateApiKeyRequest) (string, error) {
+	f.apiKeyReq = req
+	return f.newApiKey, f.apiKeyErr
+}
+
+func (f *fakeService) ValidateApiKey(_ context.Context, key string) (*dtos.TokenClaimsDto, error) {
+	if f.apiKeyErr != nil {
+		return nil, f.apiKeyErr
+	}
+	if key != "good-key" {
+		return nil, service.ErrInvalidApiKey
+	}
+	return &dtos.TokenClaimsDto{UserID: testUserID, Username: "alice", ID: "key-id", Type: dtos.ApiKeyType}, nil
 }
 
 func (f *fakeService) Login(_ context.Context, req input.LoginRequest) (*dtos.AuthTokensDto, error) {

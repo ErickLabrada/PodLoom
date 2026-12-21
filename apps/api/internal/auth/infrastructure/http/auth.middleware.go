@@ -7,33 +7,43 @@ import (
 	"net/http"
 	"strings"
 
+	service "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/application"
 	interfaces "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/application/interfaces"
 	dtos "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/domain/dto"
 	commonMappers "github.com/ErickLabrada/PodLoom/apps/api/internal/common/domain/mappers"
 )
 
+const apiKeyHeader = "api-key"
+
 type claimsKey struct{}
 
+// Accepts an API key in the api-key header or a bearer access token; a key
+// that is sent but not valid is rejected without trying the token.
+//
 // Accounts still on a temporary password get 403 until they change it; see
 // RequireAuthAllowingPasswordChange for the routes they may use meanwhile.
 func RequireAuth(service interfaces.AuthInterface) func(http.Handler) http.Handler {
-	return requireAuth(service, true)
+	return requireAuth(service, true, true)
 }
 
 func RequireAuthAllowingPasswordChange(service interfaces.AuthInterface) func(http.Handler) http.Handler {
-	return requireAuth(service, false)
+	return requireAuth(service, false, true)
 }
 
-func requireAuth(service interfaces.AuthInterface, blockPendingPasswordChange bool) func(http.Handler) http.Handler {
+// Only an access token will do: for routes an API key must not reach, such
+// as replacing the key itself.
+func RequireSession(service interfaces.AuthInterface) func(http.Handler) http.Handler {
+	return requireAuth(service, true, false)
+}
+
+func RequireSessionAllowingPasswordChange(service interfaces.AuthInterface) func(http.Handler) http.Handler {
+	return requireAuth(service, false, false)
+}
+
+func requireAuth(service interfaces.AuthInterface, blockPendingPasswordChange, allowApiKey bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			token, ok := bearerToken(r)
-			if !ok {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-
-			claims, err := service.ValidateAccessToken(r.Context(), token)
+			claims, err := authenticate(service, r, allowApiKey)
 			if err != nil {
 				writeAuthError(w, err)
 				return
@@ -59,6 +69,17 @@ func requireAuth(service interfaces.AuthInterface, blockPendingPasswordChange bo
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+func authenticate(auth interfaces.AuthInterface, r *http.Request, allowApiKey bool) (*dtos.TokenClaimsDto, error) {
+	if key := r.Header.Get(apiKeyHeader); allowApiKey && key != "" {
+		return auth.ValidateApiKey(r.Context(), key)
+	}
+	token, ok := bearerToken(r)
+	if !ok {
+		return nil, service.ErrInvalidToken
+	}
+	return auth.ValidateAccessToken(r.Context(), token)
 }
 
 func ClaimsFromContext(ctx context.Context) (dtos.TokenClaimsDto, bool) {

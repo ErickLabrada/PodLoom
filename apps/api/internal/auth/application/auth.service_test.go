@@ -39,6 +39,37 @@ type fakeRepo struct {
 	getUserCalls int
 	getRoleCalls int
 	deletedRoles map[string]bool
+	apiKeys      map[string]string // active hash by user id
+	apiKeyErr    error
+}
+
+func (f *fakeRepo) CreateApiKey(_ context.Context, userID, hashedKey string) error {
+	if _, ok := f.users[userID]; !ok {
+		return pgx.ErrNoRows
+	}
+	if f.apiKeys == nil {
+		f.apiKeys = map[string]string{}
+	}
+	f.apiKeys[userID] = hashedKey
+	return nil
+}
+
+func (f *fakeRepo) DeactivateApiKey(_ context.Context, userID string) (bool, error) {
+	_, ok := f.apiKeys[userID]
+	delete(f.apiKeys, userID)
+	return ok, nil
+}
+
+func (f *fakeRepo) UseApiKey(_ context.Context, hashedKey string) (*dtos.ApiKeyDto, error) {
+	if f.apiKeyErr != nil {
+		return nil, f.apiKeyErr
+	}
+	for userID, hash := range f.apiKeys {
+		if hash == hashedKey {
+			return &dtos.ApiKeyDto{ID: "key-id", UserID: userID, Username: f.users[userID].Username}, nil
+		}
+	}
+	return nil, pgx.ErrNoRows
 }
 
 func (f *fakeRepo) GetUserByEmail(ctx context.Context, email string) (*dtos.UserDto, error) {

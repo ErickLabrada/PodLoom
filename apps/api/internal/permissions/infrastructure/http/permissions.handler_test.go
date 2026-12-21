@@ -46,6 +46,15 @@ func (f *fakeAuth) HasPermissions(_ context.Context, userID string, permissions 
 	}
 	return true, nil
 }
+func (f *fakeAuth) GenerateApiKey(context.Context, authInput.GenerateApiKeyRequest) (string, error) {
+	return "", errors.New("not used")
+}
+func (f *fakeAuth) DeleteApiKey(context.Context, authInput.DeleteApiKeyRequest) error {
+	return errors.New("not used")
+}
+func (f *fakeAuth) ValidateApiKey(context.Context, string) (*authDtos.TokenClaimsDto, error) {
+	return nil, errors.New("not used")
+}
 func (f *fakeAuth) MustChangePassword(context.Context, string) (bool, error) { return false, nil }
 
 type fakePermissions struct{}

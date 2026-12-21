@@ -21,6 +21,12 @@ func TestResponsesShareTheCommonBase(t *testing.T) {
 	if got := ToLogoutResponse(true, "ok").BaseResponse; got != want {
 		t.Errorf("logout base = %+v, want %+v", got, want)
 	}
+	if got := ToGenerateApiKeyResponse(true, "ok", "key").BaseResponse; got != want {
+		t.Errorf("generate api key base = %+v, want %+v", got, want)
+	}
+	if got := ToDeleteApiKeyResponse(true, "ok").BaseResponse; got != want {
+		t.Errorf("delete api key base = %+v, want %+v", got, want)
+	}
 }
 
 func TestResponseJSONKeepsTheFlatEnvelope(t *testing.T) {
