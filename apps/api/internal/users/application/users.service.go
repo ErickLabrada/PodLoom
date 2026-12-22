@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/mail"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -20,6 +21,8 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	commonInterfaces "github.com/ErickLabrada/PodLoom/apps/api/internal/common/application/interfaces"
+	commonDtos "github.com/ErickLabrada/PodLoom/apps/api/internal/common/domain/dto"
+	commonMappers "github.com/ErickLabrada/PodLoom/apps/api/internal/common/domain/mappers"
 	interfaces "github.com/ErickLabrada/PodLoom/apps/api/internal/users/application/interfaces"
 	dtos "github.com/ErickLabrada/PodLoom/apps/api/internal/users/domain/dto"
 	input "github.com/ErickLabrada/PodLoom/apps/api/internal/users/domain/dto/input"
@@ -164,16 +167,18 @@ func (s *Service) DeleteUser(ctx context.Context, req input.DeleteUserRequest) e
 	if err != nil {
 		return err
 	}
+	manages, err := s.repository.ManagesProjects(ctx, user.ID)
+	if err != nil {
+		return err
+	}
+	if manages {
+		return ErrManagesProjects
+	}
 	if err := s.repository.DeleteUser(ctx, user.ID); err != nil {
 		return mapRepositoryError(err)
 	}
 
-	// The user is gone; failing to tidy up after it is logged, not returned.
-	if user.ProfilePictureKey != "" {
-		if err := s.storage.Delete(ctx, user.ProfilePictureKey); err != nil {
-			fmt.Println("deleting avatar of removed user:", err)
-		}
-	}
+	// The user is gone; failing to clear the cache is logged, not returned.
 	if err := s.cache.DeleteUserAccess(ctx, user.ID); err != nil {
 		fmt.Println("removing cached access of removed user:", err)
 	}
@@ -256,6 +261,31 @@ func (s *Service) UploadAvatar(ctx context.Context, req input.UploadAvatarReques
 	user.ProfilePictureKey = key
 	s.present(user)
 	return user, nil
+}
+
+func (s *Service) GetAvatar(ctx context.Context, req input.GetAvatarRequest) (*commonDtos.FileDto, error) {
+	user, err := s.user(ctx, req.ID)
+	if err != nil {
+		return nil, err
+	}
+	if user.ProfilePictureKey == "" {
+		return nil, ErrAvatarNotFound
+	}
+	body, err := s.storage.Get(ctx, user.ProfilePictureKey)
+	if errors.Is(err, commonInterfaces.ErrObjectNotFound) {
+		return nil, ErrAvatarNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reading avatar: %w", err)
+	}
+
+	contentType := "application/octet-stream"
+	for t, ext := range avatarTypes {
+		if path.Ext(user.ProfilePictureKey) == ext {
+			contentType = t
+		}
+	}
+	return &commonDtos.FileDto{Body: body, ContentType: contentType}, nil
 }
 
 func (s *Service) DeleteAvatar(ctx context.Context, req input.DeleteAvatarRequest) (*dtos.UserDto, error) {
@@ -439,7 +469,7 @@ func (s *Service) deleteObject(ctx context.Context, key string) {
 // Drops the hash and builds the avatar URL before a user leaves the service.
 func (s *Service) present(user *dtos.UserDto) {
 	user.Password = ""
-	user.ProfilePictureUrl = s.storage.URL(user.ProfilePictureKey)
+	user.ProfilePictureUrl = commonMappers.ToAvatarUrl(user.ID, user.ProfilePictureKey)
 }
 
 func validateProfile(user dtos.UserDto) error {

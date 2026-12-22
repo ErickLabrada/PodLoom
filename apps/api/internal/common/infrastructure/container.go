@@ -17,9 +17,7 @@ type Container struct {
 	Db      *pgxpool.Pool
 	Cache   interfaces.CacheRepository
 	Storage interfaces.StorageRepository
-	// Set only when files are kept on this server; the API serves it at /static/.
-	StaticDir string
-	Config    config
+	Config  config
 }
 
 func NewContainer(ctx context.Context) (*Container, error) {
@@ -74,7 +72,7 @@ func NewContainer(ctx context.Context) (*Container, error) {
 		return nil, err
 	}
 
-	storage, staticDir, err := newStorage(ctx)
+	storage, err := newStorage(ctx)
 	if err != nil {
 		pool.Close()
 		_ = cache.Close()
@@ -82,11 +80,10 @@ func NewContainer(ctx context.Context) (*Container, error) {
 	}
 
 	return &Container{
-		Config:    cfg,
-		Db:        pool,
-		Cache:     cache,
-		Storage:   storage,
-		StaticDir: staticDir,
+		Config:  cfg,
+		Db:      pool,
+		Cache:   cache,
+		Storage: storage,
 	}, nil
 }
 
@@ -137,14 +134,14 @@ func getDuration(key string, fallback time.Duration) (time.Duration, error) {
 }
 
 // S3-compatible storage when S3_ENDPOINT and S3_BUCKET are set, otherwise
-// files on this server's disk (STORAGE_LOCAL_DIR), served at /static/.
-func newStorage(ctx context.Context) (interfaces.StorageRepository, string, error) {
+// files on this server's disk (STORAGE_LOCAL_DIR).
+func newStorage(ctx context.Context) (interfaces.StorageRepository, error) {
 	endpoint := os.Getenv("S3_ENDPOINT")
 	bucket := os.Getenv("S3_BUCKET")
 	if endpoint != "" && bucket != "" {
 		useSSL, err := strconv.ParseBool(getEnv("S3_USE_SSL", "true"))
 		if err != nil {
-			return nil, "", fmt.Errorf("S3_USE_SSL must be true or false")
+			return nil, fmt.Errorf("S3_USE_SSL must be true or false")
 		}
 		s3, err := repository.NewS3StorageRepository(ctx, repository.S3Config{
 			Endpoint:  endpoint,
@@ -153,22 +150,18 @@ func newStorage(ctx context.Context) (interfaces.StorageRepository, string, erro
 			SecretKey: os.Getenv("S3_SECRET_KEY"),
 			Region:    os.Getenv("S3_REGION"),
 			UseSSL:    useSSL,
-			PublicURL: os.Getenv("S3_PUBLIC_URL"),
 		})
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
 		fmt.Printf("Storage: S3-compatible bucket %q at %s\n", bucket, endpoint)
-		return s3, "", nil
+		return s3, nil
 	}
 
-	local, err := repository.NewLocalStorageRepository(
-		getEnv("STORAGE_LOCAL_DIR", "./storage"),
-		getEnv("PUBLIC_API_URL", "http://localhost:8080"),
-	)
+	local, err := repository.NewLocalStorageRepository(getEnv("STORAGE_LOCAL_DIR", "./storage"))
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	fmt.Printf("Storage: local directory %s, served at /static/\n", local.Dir())
-	return local, local.Dir(), nil
+	fmt.Println("Storage: local directory")
+	return local, nil
 }

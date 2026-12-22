@@ -1,8 +1,10 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { AuthError, type Session } from '../api/auth'
 import { CodeXmlIcon, FileTextIcon, LayoutGridIcon } from '../components/icons'
 import Logo from '../components/Logo'
 import { REPO_URL } from '../constants'
+import { usePageTitle } from '../hooks/usePageTitle'
 
 type Props = {
   login: (email: string, password: string) => Promise<Session>
@@ -37,15 +39,19 @@ function errorMessage(error: unknown): string {
 }
 
 export default function LoginPage({ login, onLogin, actions }: Props) {
+  usePageTitle('Sign in')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const emailField = useRef<HTMLInputElement>(null)
+  const passwordField = useRef<HTMLInputElement>(null)
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!email.trim() || !password) {
       setError('Enter your email and password.')
+      ;(email.trim() ? passwordField : emailField).current?.focus()
       return
     }
     setError('')
@@ -53,9 +59,13 @@ export default function LoginPage({ login, onLogin, actions }: Props) {
     try {
       onLogin(await login(email.trim(), password))
     } catch (e) {
-      setPassword('')
-      setError(errorMessage(e))
-      setSubmitting(false)
+      // The fields have to be enabled again before one can take the focus.
+      flushSync(() => {
+        setPassword('')
+        setError(errorMessage(e))
+        setSubmitting(false)
+      })
+      passwordField.current?.focus()
     }
   }
 
@@ -109,6 +119,7 @@ export default function LoginPage({ login, onLogin, actions }: Props) {
             <div className="field">
               <label htmlFor="email">Email</label>
               <input
+                ref={emailField}
                 id="email"
                 type="email"
                 autoComplete="username"
@@ -123,6 +134,7 @@ export default function LoginPage({ login, onLogin, actions }: Props) {
             <div className="field">
               <label htmlFor="password">Password</label>
               <input
+                ref={passwordField}
                 id="password"
                 type="password"
                 autoComplete="current-password"

@@ -11,6 +11,7 @@ import (
 
 	authInterfaces "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/application/interfaces"
 	authHandler "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/infrastructure/http"
+	commonHandler "github.com/ErickLabrada/PodLoom/apps/api/internal/common/infrastructure/http"
 	service "github.com/ErickLabrada/PodLoom/apps/api/internal/users/application"
 	interfaces "github.com/ErickLabrada/PodLoom/apps/api/internal/users/application/interfaces"
 	input "github.com/ErickLabrada/PodLoom/apps/api/internal/users/domain/dto/input"
@@ -51,6 +52,7 @@ func Routes(h *Handler, auth authInterfaces.AuthInterface) http.Handler {
 		r.Patch("/me", h.UpdateMe)
 		r.Put("/me/avatar", h.UploadAvatar)
 		r.Delete("/me/avatar", h.DeleteAvatar)
+		r.Get("/{id}/avatar", h.GetAvatar)
 		r.With(authHandler.RequirePermission(auth, readPermission)).Get("/", h.ListUsers)
 		r.With(authHandler.RequirePermission(auth, createPermission)).Post("/", h.CreateUser)
 		r.With(authHandler.RequirePermission(auth, readPermission)).Get("/{id}", h.GetUser)
@@ -265,6 +267,15 @@ func (h *Handler) UploadAvatar(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, mappers.ToUploadAvatarResponse(true, "Profile Picture Updated", *user))
 }
 
+func (h *Handler) GetAvatar(w http.ResponseWriter, r *http.Request) {
+	file, err := h.service.GetAvatar(r.Context(), input.GetAvatarRequest{ID: chi.URLParam(r, "id")})
+	if err != nil {
+		writeUsersError(w, err)
+		return
+	}
+	commonHandler.WriteFile(w, file)
+}
+
 func (h *Handler) DeleteAvatar(w http.ResponseWriter, r *http.Request) {
 	claims, ok := authHandler.ClaimsFromContext(r.Context())
 	if !ok {
@@ -305,11 +316,13 @@ func writeJSON(w http.ResponseWriter, res any) {
 
 func writeUsersError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, service.ErrUserNotFound):
+	case errors.Is(err, service.ErrUserNotFound),
+		errors.Is(err, service.ErrAvatarNotFound):
 		http.Error(w, err.Error(), http.StatusNotFound)
 	case errors.Is(err, service.ErrEmailTaken),
 		errors.Is(err, service.ErrUsernameTaken),
 		errors.Is(err, service.ErrCannotDeleteSelf),
+		errors.Is(err, service.ErrManagesProjects),
 		errors.Is(err, service.ErrCannotRemoveOwnAdmin):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrInvalidInput),

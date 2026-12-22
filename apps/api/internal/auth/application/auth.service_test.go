@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"reflect"
 	"sync"
 	"testing"
@@ -227,7 +226,7 @@ func newFixture(t *testing.T) fixture {
 			reviewerID: {"project:read", "review:approve"},
 		},
 	}
-	svc := NewService("test-secret", testAccessTTL, testRefreshTTL, testGrace, repo, repository.NewCacheRepository(c), fakeStorage{}).(*Service)
+	svc := NewService("test-secret", testAccessTTL, testRefreshTTL, testGrace, repo, repository.NewCacheRepository(c)).(*Service)
 	svc.now = now
 	return fixture{svc: svc, repo: repo, cache: c, clock: &clock}
 }
@@ -597,17 +596,6 @@ func TestLoginAndRefreshReturnRoleNames(t *testing.T) {
 	}
 }
 
-type fakeStorage struct{}
-
-func (fakeStorage) Put(context.Context, string, io.Reader, int64, string) error { return nil }
-func (fakeStorage) Delete(context.Context, string) error                        { return nil }
-func (fakeStorage) URL(key string) string {
-	if key == "" {
-		return ""
-	}
-	return "https://cdn.test/" + key
-}
-
 func TestLoginAndRefreshReturnEffectivePermissions(t *testing.T) {
 	f := newFixture(t)
 	tokens := f.login(t)
@@ -636,7 +624,7 @@ func TestLoginReturnsAvatarUrlAndPasswordFlag(t *testing.T) {
 	f.repo.users[aliceID].ProfilePictureKey = "avatars/alice/a.png"
 	f.repo.users[aliceID].MustChangePassword = true
 	tokens = f.login(t)
-	if tokens.ProfilePictureUrl != "https://cdn.test/avatars/alice/a.png" || !tokens.MustChangePassword {
+	if tokens.ProfilePictureUrl != "/users/"+aliceID+"/avatar?v=a" || !tokens.MustChangePassword {
 		t.Fatalf("url %q, must change %v", tokens.ProfilePictureUrl, tokens.MustChangePassword)
 	}
 }

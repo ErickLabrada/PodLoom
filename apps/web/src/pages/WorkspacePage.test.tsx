@@ -149,17 +149,14 @@ describe('WorkspacePage navigation and content', () => {
     setup()
     const nav = screen.getByRole('navigation', { name: /primary/i })
 
-    expect(within(nav).getByRole('button', { name: 'Home' })).toHaveAttribute('aria-current', 'page')
+    expect(within(nav).getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page')
   })
 
   it('shows upcoming sections as unavailable and explains why', () => {
     setup()
     const nav = screen.getByRole('navigation', { name: /primary/i })
 
-    for (const name of ['Board', 'Docs', 'Reviews']) {
-      const item = within(nav).getByRole('button', { name: new RegExp(`^${name}.*coming soon`, 'i') })
-      expect(item).toHaveAttribute('aria-disabled', 'true')
-    }
+    expect(within(nav).getByRole('button', { name: /^docs.*coming soon/i })).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('keeps the navigation names when the sidebar is collapsed', async () => {
@@ -167,19 +164,36 @@ describe('WorkspacePage navigation and content', () => {
     await user.click(screen.getByRole('button', { name: /collapse sidebar/i }))
     const nav = screen.getByRole('navigation', { name: /primary/i })
 
-    expect(within(nav).getByRole('button', { name: 'Home' })).toBeInTheDocument()
-    expect(within(nav).getByRole('button', { name: /^board.*coming soon/i })).toBeInTheDocument()
+    expect(within(nav).getByRole('link', { name: 'Home' })).toBeInTheDocument()
+    expect(within(nav).getByRole('button', { name: /^docs.*coming soon/i })).toBeInTheDocument()
   })
 
-  it('titles the page and explains the empty workspace', () => {
-    setup()
+  it('sends people to their projects from Home', async () => {
+    const onNavigate = vi.fn()
+    render(<WorkspacePage session={{ ...session, permissions: ['projects:read'] }} onNavigate={onNavigate} onLogout={vi.fn()} />)
 
     expect(screen.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible()
+    const open = screen.getByRole('link', { name: 'Open projects' })
+    expect(open).toHaveAttribute('href', '/projects')
+    await userEvent.click(open)
+    expect(onNavigate).toHaveBeenCalledWith('projects')
+  })
+
+  it('says who can help when there is nothing they can open', () => {
+    setup()
+
     expect(screen.getByRole('heading', { level: 2, name: /nothing here yet/i })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /follow progress on github/i })).toHaveAttribute(
-      'href',
-      'https://github.com/ErickLabrada/PodLoom',
-    )
+    expect(screen.getByText(/ask an admin/i)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Open projects' })).not.toBeInTheDocument()
+  })
+
+  it('lets keyboard users skip the menu', async () => {
+    const { user } = setup()
+    await user.tab()
+    const skip = screen.getByRole('link', { name: 'Skip to content' })
+    expect(skip).toHaveFocus()
+    await user.click(skip)
+    expect(screen.getByRole('main')).toHaveFocus()
   })
 })
 
@@ -196,26 +210,48 @@ describe('WorkspacePage navigation', () => {
 
   it('shows Users only to people who can read users', () => {
     renderPage()
-    expect(screen.queryByRole('button', { name: 'Users' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Users' })).not.toBeInTheDocument()
   })
 
   it('opens Users from the sidebar', async () => {
     const { onNavigate, user } = renderPage({ permissions: ['users:read'] })
-    await user.click(screen.getByRole('button', { name: 'Users' }))
+    await user.click(screen.getByRole('link', { name: 'Users' }))
     expect(onNavigate).toHaveBeenCalledWith('users')
+  })
+
+  it('opens Projects for people who can see projects', async () => {
+    const { onNavigate, user } = renderPage({ permissions: ['projects:read'] })
+    await user.click(screen.getByRole('link', { name: 'Projects' }))
+    expect(onNavigate).toHaveBeenCalledWith('projects')
+  })
+
+  it('opens Reviews for people who review cards', async () => {
+    const { onNavigate, user } = renderPage({ permissions: ['projects:read', 'reviews:perform'] })
+    await user.click(screen.getByRole('link', { name: 'Reviews' }))
+    expect(onNavigate).toHaveBeenCalledWith('reviews')
+  })
+
+  it('hides Reviews from people who are never picked', () => {
+    renderPage({ permissions: ['projects:read'] })
+    expect(screen.queryByRole('link', { name: /reviews/i })).not.toBeInTheDocument()
+  })
+
+  it('hides Projects from everyone else', () => {
+    renderPage()
+    expect(screen.queryByRole('link', { name: 'Projects' })).not.toBeInTheDocument()
   })
 
   it('marks the current page and titles it', () => {
     renderPage({ permissions: ['users:read'] }, 'users')
-    expect(screen.getByRole('button', { name: 'Users' })).toHaveAttribute('aria-current', 'page')
-    expect(screen.getByRole('button', { name: 'Home' })).not.toHaveAttribute('aria-current')
+    expect(screen.getByRole('link', { name: 'Users' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: 'Home' })).not.toHaveAttribute('aria-current')
     expect(screen.getByRole('heading', { level: 1, name: 'Users' })).toBeInTheDocument()
     expect(screen.getByText('Page content')).toBeInTheDocument()
   })
 
   it('opens the profile from the user row', async () => {
     const { onNavigate, user } = renderPage()
-    await user.click(screen.getByRole('button', { name: /open your profile/i }))
+    await user.click(screen.getByRole('link', { name: /open your profile/i }))
     expect(onNavigate).toHaveBeenCalledWith('profile')
   })
 

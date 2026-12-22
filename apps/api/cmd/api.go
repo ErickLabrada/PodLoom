@@ -7,8 +7,10 @@ import (
 	"time"
 
 	authHandler "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/infrastructure"
-	commonHandler "github.com/ErickLabrada/PodLoom/apps/api/internal/common/infrastructure/http"
+	cardsHandler "github.com/ErickLabrada/PodLoom/apps/api/internal/cards/infrastructure"
 	permissionsHandler "github.com/ErickLabrada/PodLoom/apps/api/internal/permissions/infrastructure"
+	projectsHandler "github.com/ErickLabrada/PodLoom/apps/api/internal/projects/infrastructure"
+	reviewsHandler "github.com/ErickLabrada/PodLoom/apps/api/internal/reviews/infrastructure"
 	rolesHandler "github.com/ErickLabrada/PodLoom/apps/api/internal/roles/infrastructure"
 	usersHandler "github.com/ErickLabrada/PodLoom/apps/api/internal/users/infrastructure"
 
@@ -90,10 +92,9 @@ func (app *application) mountServices(r *chi.Mux) error {
 	r.Mount(usersHandler.Register(app.container))
 	r.Mount(rolesHandler.Register(app.container))
 	r.Mount(permissionsHandler.Register(app.container))
-
-	if app.container.StaticDir != "" {
-		r.Handle("/static/*", http.StripPrefix("/static/", commonHandler.StaticHandler(app.container.StaticDir)))
-	}
+	r.Mount(projectsHandler.Register(app.container))
+	r.Mount(cardsHandler.Register(app.container))
+	r.Mount(reviewsHandler.Register(app.container))
 
 	return nil
 }

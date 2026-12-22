@@ -24,6 +24,7 @@ describe('ChangePasswordPage', () => {
     setup()
     expect(screen.getByRole('heading', { name: 'Set a new password' })).toBeInTheDocument()
     expect(screen.getByText(/temporary password/i, { selector: 'p' })).toBeInTheDocument()
+    expect(document.title).toBe('Set a new password · PodLoom')
   })
 
   it('changes the password and continues', async () => {

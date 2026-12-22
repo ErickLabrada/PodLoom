@@ -18,6 +18,7 @@ import (
 	authService "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/application"
 	authDtos "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/domain/dto"
 	authInput "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/domain/dto/input"
+	commonDtos "github.com/ErickLabrada/PodLoom/apps/api/internal/common/domain/dto"
 	service "github.com/ErickLabrada/PodLoom/apps/api/internal/users/application"
 	dtos "github.com/ErickLabrada/PodLoom/apps/api/internal/users/domain/dto"
 	input "github.com/ErickLabrada/PodLoom/apps/api/internal/users/domain/dto/input"
@@ -174,6 +175,14 @@ func (f *fakeUsers) DeleteAvatar(_ context.Context, req input.DeleteAvatarReques
 		return nil, f.err
 	}
 	return user(req.UserID), nil
+}
+
+func (f *fakeUsers) GetAvatar(_ context.Context, req input.GetAvatarRequest) (*commonDtos.FileDto, error) {
+	f.last = req
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &commonDtos.FileDto{Body: io.NopCloser(strings.NewReader("png-bytes")), ContentType: "image/png"}, nil
 }
 
 func newServer() (http.Handler, *fakeUsers) {
@@ -595,5 +604,32 @@ func TestAccessErrorsMapToStatusCodes(t *testing.T) {
 		if code := callJSON(h, "PUT", "/"+aliceID+"/roles", adminID, `{"RoleIDs":[]}`).Code; code != c.want {
 			t.Errorf("%v: status = %d, want %d", c.err, code, c.want)
 		}
+	}
+}
+
+func TestAvatarsAreOnlyServedToSignedInUsers(t *testing.T) {
+	h, users := newServer()
+
+	if rec := callJSON(h, http.MethodGet, "/"+adminID+"/avatar", "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("signed out: status = %d, want 401", rec.Code)
+	}
+
+	// No permission needed: teammates see each other's pictures.
+	rec := callJSON(h, http.MethodGet, "/"+adminID+"/avatar?v=a", devID, "")
+	if rec.Code != http.StatusOK || rec.Body.String() != "png-bytes" {
+		t.Fatalf("status = %d, body %q", rec.Code, rec.Body.String())
+	}
+	if users.last != (input.GetAvatarRequest{ID: adminID}) {
+		t.Fatalf("request = %+v", users.last)
+	}
+	for header, want := range map[string]string{"Content-Type": "image/png", "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"} {
+		if got := rec.Header().Get(header); got != want {
+			t.Errorf("%s = %q, want %q", header, got, want)
+		}
+	}
+
+	users.err = service.ErrAvatarNotFound
+	if rec := callJSON(h, http.MethodGet, "/"+adminID+"/avatar", devID, ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("no picture: status = %d, want 404", rec.Code)
 	}
 }

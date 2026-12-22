@@ -13,7 +13,7 @@ func (r *Repository) CreateApiKey(ctx context.Context, userID, hashedKey string)
 		// Locking the user makes simultaneous requests take turns, so only
 		// the last key stays active.
 		var id string
-		err := tx.QueryRow(ctx, `SELECT id::text FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&id)
+		err := tx.QueryRow(ctx, `SELECT id::text FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, userID).Scan(&id)
 		if err != nil {
 			return err
 		}
@@ -40,7 +40,7 @@ func (r *Repository) UseApiKey(ctx context.Context, hashedKey string) (*dtos.Api
 	err := r.db.QueryRow(ctx, `
         UPDATE api_keys k SET last_used_at = now()
         FROM users u
-        WHERE k.hashed_key = $1 AND k.active AND u.id = k.user_id
+        WHERE k.hashed_key = $1 AND k.active AND u.id = k.user_id AND u.deleted_at IS NULL
         RETURNING k.id::text, u.id::text, u.username
     `, hashedKey).Scan(&key.ID, &key.UserID, &key.Username)
 	if err != nil {

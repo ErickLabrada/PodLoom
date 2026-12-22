@@ -6,6 +6,7 @@ import CopyField from '../components/CopyField'
 import Dialog from '../components/Dialog'
 import DiscardChangesDialog from '../components/DiscardChangesDialog'
 import Field from '../components/Field'
+import { useNotice } from '../hooks/useNotice'
 import { useUnsavedChanges } from '../hooks/useUnsavedChanges'
 import { KeyRoundIcon, PlusIcon, SearchIcon, TrashIcon, UsersIcon } from '../components/icons'
 import { emailError, hasErrors, requiredError, usernameError } from '../validation'
@@ -26,16 +27,6 @@ function matches(u: User, query: string) {
   const q = query.trim().toLowerCase()
   if (!q) return true
   return [fullName(u), u.username, u.email, ...u.roles].some((v) => v.toLowerCase().includes(q))
-}
-
-function useNotice() {
-  const [notice, setNotice] = useState('')
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(''), 4000)
-    return () => clearTimeout(t)
-  }, [notice])
-  return [notice, setNotice] as const
 }
 
 export default function UsersPage({ api, rolesApi, currentUserId, permissions }: Props) {
@@ -132,7 +123,7 @@ export default function UsersPage({ api, rolesApi, currentUserId, permissions }:
             <thead>
               <tr>
                 <th scope="col">Name</th>
-                <th scope="col">Email</th>
+                <th scope="col" className="cell-wide">Email</th>
                 <th scope="col">Roles</th>
                 {hasActions && (
                   <th scope="col">
@@ -153,7 +144,7 @@ export default function UsersPage({ api, rolesApi, currentUserId, permissions }:
                       </div>
                     </div>
                   </td>
-                  <td className="cell-email">{u.email}</td>
+                  <td className="cell-email cell-wide">{u.email}</td>
                   <td>
                     {u.roles.length ? (
                       <span className="chips">
@@ -406,6 +397,8 @@ function DeleteDialog({ user, onClose, onConfirm }: { user: User; onClose: () =>
 
 const DAY = 24 * 60 * 60 * 1000
 const DEFAULT_GRANT_DAYS = 7
+const NO_PERMISSION = 'Choose a permission.'
+const PAST_EXPIRY = 'Choose a time in the future.'
 
 // The value a datetime-local input shows for a moment, in local time.
 function toLocalInput(date: Date) {
@@ -442,6 +435,8 @@ function AccessDialog({
   const [expiry, setExpiry] = useState(() => toLocalInput(new Date(Date.now() + DEFAULT_GRANT_DAYS * DAY)))
   const [grantError, setGrantError] = useState('')
   const [grantBusy, setGrantBusy] = useState(false)
+  const permissionField = useRef<HTMLSelectElement>(null)
+  const expiryField = useRef<HTMLInputElement>(null)
   const [confirmingClose, setConfirmingClose] = useState(false)
 
   useEffect(() => {
@@ -495,9 +490,15 @@ function AccessDialog({
   async function grant(e: FormEvent) {
     e.preventDefault()
     setGrantError('')
-    if (!permissionId) return setGrantError('Choose a permission.')
+    if (!permissionId) {
+      setGrantError(NO_PERMISSION)
+      return permissionField.current?.focus()
+    }
     const expiresAt = new Date(expiry)
-    if (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) return setGrantError('Choose a time in the future.')
+    if (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
+      setGrantError(PAST_EXPIRY)
+      return expiryField.current?.focus()
+    }
 
     setGrantBusy(true)
     try {
@@ -536,6 +537,7 @@ function AccessDialog({
             {loadError}
           </p>
         )}
+        <p>{user.email}</p>
 
         <fieldset className="access-section">
           <legend>Roles</legend>
@@ -588,7 +590,15 @@ function AccessDialog({
           <form className="grant-form" onSubmit={grant} noValidate>
             <div className="form-field">
               <label htmlFor="grant-permission">Permission</label>
-              <select id="grant-permission" className="input" value={permissionId} onChange={(e) => setPermissionId(e.target.value)} aria-invalid={grantError === 'Choose a permission.' || undefined}>
+              <select
+                ref={permissionField}
+                id="grant-permission"
+                className="input"
+                value={permissionId}
+                onChange={(e) => setPermissionId(e.target.value)}
+                aria-invalid={grantError === NO_PERMISSION || undefined}
+                aria-describedby={grantError === NO_PERMISSION ? 'grant-error' : undefined}
+              >
                 <option value="">Choose…</option>
                 {groups.map((g) => (
                   <optgroup key={g.group} label={g.group}>
@@ -604,14 +614,15 @@ function AccessDialog({
             <div className="form-field">
               <label htmlFor="grant-expiry">Expires</label>
               <input
+                ref={expiryField}
                 id="grant-expiry"
                 type="datetime-local"
                 className="input"
                 value={expiry}
                 min={toLocalInput(new Date())}
                 onChange={(e) => setExpiry(e.target.value)}
-                aria-invalid={grantError === 'Choose a time in the future.' || undefined}
-                aria-describedby={grantError ? 'grant-error' : undefined}
+                aria-invalid={grantError === PAST_EXPIRY || undefined}
+                aria-describedby={grantError === PAST_EXPIRY ? 'grant-error' : undefined}
               />
             </div>
             <button type="submit" className="button" disabled={grantBusy}>

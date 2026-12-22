@@ -3,6 +3,7 @@ package common
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +15,7 @@ import (
 func newLocal(t *testing.T) (*LocalStorageRepository, string) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "storage")
-	s, err := NewLocalStorageRepository(dir, "http://localhost:8080/")
+	s, err := NewLocalStorageRepository(dir)
 	if err != nil {
 		t.Fatalf("new local storage: %v", err)
 	}
@@ -51,14 +52,30 @@ func TestLocalStorageDeleteRemovesTheFileAndIgnoresMissing(t *testing.T) {
 	}
 }
 
-func TestLocalStorageURL(t *testing.T) {
+func TestLocalStorageGetReadsTheFile(t *testing.T) {
 	s, _ := newLocal(t)
+	ctx := context.Background()
+	_ = s.Put(ctx, "avatars/u1/a.png", strings.NewReader("png-bytes"), 9, "image/png")
 
-	if got, want := s.URL("avatars/u1/a.png"), "http://localhost:8080/static/avatars/u1/a.png"; got != want {
-		t.Fatalf("url = %q, want %q", got, want)
+	body, err := s.Get(ctx, "avatars/u1/a.png")
+	if err != nil {
+		t.Fatalf("get: %v", err)
 	}
-	if got := s.URL(""); got != "" {
-		t.Fatalf("empty key url = %q, want empty", got)
+	defer body.Close()
+	if got, err := io.ReadAll(body); err != nil || string(got) != "png-bytes" {
+		t.Fatalf("body = %q, %v", got, err)
+	}
+}
+
+func TestLocalStorageGetMissingFile(t *testing.T) {
+	s, _ := newLocal(t)
+	ctx := context.Background()
+	_ = s.Put(ctx, "avatars/u1/a.png", strings.NewReader("x"), 1, "image/png")
+
+	for _, key := range []string{"avatars/u1/b.png", "avatars/u1"} {
+		if _, err := s.Get(ctx, key); !errors.Is(err, interfaces.ErrObjectNotFound) {
+			t.Errorf("%q: err = %v, want ErrObjectNotFound", key, err)
+		}
 	}
 }
 
@@ -73,6 +90,9 @@ func TestLocalStorageRejectsUnsafeKeys(t *testing.T) {
 		}
 		if err := s.Delete(ctx, key); !errors.Is(err, interfaces.ErrInvalidStorageKey) {
 			t.Errorf("delete %q: err = %v, want ErrInvalidStorageKey", key, err)
+		}
+		if _, err := s.Get(ctx, key); !errors.Is(err, interfaces.ErrInvalidStorageKey) {
+			t.Errorf("get %q: err = %v, want ErrInvalidStorageKey", key, err)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(dir), "escape.png")); !os.IsNotExist(err) {

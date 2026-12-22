@@ -18,13 +18,12 @@ import (
 	dtos "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/domain/dto"
 	input "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/domain/dto/input"
 	mappers "github.com/ErickLabrada/PodLoom/apps/api/internal/auth/domain/mappers"
-	commonInterfaces "github.com/ErickLabrada/PodLoom/apps/api/internal/common/application/interfaces"
+	commonMappers "github.com/ErickLabrada/PodLoom/apps/api/internal/common/domain/mappers"
 )
 
 type Service struct {
 	repository      interfaces.AuthRepository
 	cache           interfaces.CacheRepository
-	storage         commonInterfaces.StorageRepository
 	permissionGrace time.Duration
 	jwtSecret       string
 	accessTokenTTL  time.Duration
@@ -32,11 +31,10 @@ type Service struct {
 	now             func() time.Time
 }
 
-func NewService(jwtSecret string, accessTokenTTL time.Duration, refreshTokenTTL time.Duration, permissionGrace time.Duration, repository interfaces.AuthRepository, cache interfaces.CacheRepository, storage commonInterfaces.StorageRepository) interfaces.AuthInterface {
+func NewService(jwtSecret string, accessTokenTTL time.Duration, refreshTokenTTL time.Duration, permissionGrace time.Duration, repository interfaces.AuthRepository, cache interfaces.CacheRepository) interfaces.AuthInterface {
 	return &Service{
 		repository:      repository,
 		cache:           cache,
-		storage:         storage,
 		jwtSecret:       jwtSecret,
 		accessTokenTTL:  accessTokenTTL,
 		refreshTokenTTL: refreshTokenTTL,
@@ -279,7 +277,7 @@ func (s *Service) issueTokens(ctx context.Context, user *dtos.UserDto) (*dtos.Au
 		Username:           user.Username,
 		Roles:              roleNames(user.Roles),
 		Permissions:        permissions,
-		ProfilePictureUrl:  s.storage.URL(user.ProfilePictureKey),
+		ProfilePictureUrl:  commonMappers.ToAvatarUrl(user.ID, user.ProfilePictureKey),
 		MustChangePassword: user.MustChangePassword,
 		AccessToken:        accessToken,
 		RefreshToken:       refreshToken,

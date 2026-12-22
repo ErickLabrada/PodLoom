@@ -12,13 +12,13 @@ import (
 )
 
 // LocalStorageRepository keeps files on the API server's disk; the API
-// serves them under /static/. Used when no S3 storage is configured.
+// reads them back for people allowed to see them. Used when no S3 storage is
+// configured.
 type LocalStorageRepository struct {
-	dir     string
-	baseURL string
+	dir string
 }
 
-func NewLocalStorageRepository(dir string, publicBaseURL string) (*LocalStorageRepository, error) {
+func NewLocalStorageRepository(dir string) (*LocalStorageRepository, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
@@ -26,11 +26,7 @@ func NewLocalStorageRepository(dir string, publicBaseURL string) (*LocalStorageR
 	if err := os.MkdirAll(abs, 0o755); err != nil {
 		return nil, fmt.Errorf("creating storage dir: %w", err)
 	}
-	return &LocalStorageRepository{dir: abs, baseURL: strings.TrimRight(publicBaseURL, "/")}, nil
-}
-
-func (r *LocalStorageRepository) Dir() string {
-	return r.dir
+	return &LocalStorageRepository{dir: abs}, nil
 }
 
 func (r *LocalStorageRepository) Put(ctx context.Context, key string, body io.Reader, size int64, contentType string) error {
@@ -69,11 +65,19 @@ func (r *LocalStorageRepository) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
-func (r *LocalStorageRepository) URL(key string) string {
-	if key == "" {
-		return ""
+func (r *LocalStorageRepository) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	target, err := r.path(key)
+	if err != nil {
+		return nil, err
 	}
-	return r.baseURL + "/static/" + key
+	info, err := os.Stat(target)
+	if os.IsNotExist(err) || (err == nil && info.IsDir()) {
+		return nil, interfaces.ErrObjectNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return os.Open(target)
 }
 
 func (r *LocalStorageRepository) path(key string) (string, error) {

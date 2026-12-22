@@ -26,7 +26,7 @@ const userColumns = `
         COALESCE((
             SELECT json_agg(json_build_object('ID', r.id, 'Name', r.name) ORDER BY r.name)
             FROM user_roles ur JOIN roles r ON r.id = ur.role_id
-            WHERE ur.user_id = u.id
+            WHERE ur.user_id = u.id AND r.deleted_at IS NULL
         ), '[]'),
         COALESCE((
             SELECT json_agg(json_build_object('PermissionID', p.id, 'Name', p.name, 'ExpiresAt', up.expires_at) ORDER BY p.name)
@@ -47,11 +47,11 @@ func scanUser(row pgx.Row) (*dtos.UserDto, error) {
 
 func (r *Repository) ListUsers(ctx context.Context, limit int, offset int) ([]dtos.UserDto, int, error) {
 	var total int
-	if err := r.db.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&total); err != nil {
+	if err := r.db.QueryRow(ctx, `SELECT count(*) FROM users WHERE deleted_at IS NULL`).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 
-	rows, err := r.db.Query(ctx, `SELECT `+userColumns+` FROM users u ORDER BY u.created_at, u.id LIMIT $1 OFFSET $2`, limit, offset)
+	rows, err := r.db.Query(ctx, `SELECT `+userColumns+` FROM users u WHERE u.deleted_at IS NULL ORDER BY u.created_at, u.id LIMIT $1 OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -69,7 +69,7 @@ func (r *Repository) ListUsers(ctx context.Context, limit int, offset int) ([]dt
 }
 
 func (r *Repository) GetUser(ctx context.Context, id string) (*dtos.UserDto, error) {
-	return scanUser(r.db.QueryRow(ctx, `SELECT `+userColumns+` FROM users u WHERE u.id = $1`, id))
+	return scanUser(r.db.QueryRow(ctx, `SELECT `+userColumns+` FROM users u WHERE u.id = $1 AND u.deleted_at IS NULL`, id))
 }
 
 func (r *Repository) CreateUser(ctx context.Context, user dtos.UserDto) (*dtos.UserDto, error) {
@@ -89,7 +89,7 @@ func (r *Repository) UpdateUser(ctx context.Context, user dtos.UserDto) (*dtos.U
 	tag, err := r.db.Exec(ctx, `
         UPDATE users
         SET username = $2, email = $3, names = $4, last_names = $5, updated_at = now()
-        WHERE id = $1
+        WHERE id = $1 AND deleted_at IS NULL
     `, user.ID, user.Username, user.Email, user.Names, user.LastNames)
 	if err != nil {
 		return nil, err
@@ -101,15 +101,41 @@ func (r *Repository) UpdateUser(ctx context.Context, user dtos.UserDto) (*dtos.U
 }
 
 func (r *Repository) DeleteUser(ctx context.Context, id string) error {
-	return r.execOne(ctx, `DELETE FROM users WHERE id = $1`, id)
+	return pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		// Locked first, so a project being handed to this user is either
+		// seen below or refused.
+		var locked string
+		err := tx.QueryRow(ctx, `SELECT id::text FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&locked)
+		if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `
+            UPDATE users SET deleted_at = now(), updated_at = now()
+            WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM projects WHERE manager_id = $1 AND deleted_at IS NULL)
+        `, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return pgx.ErrNoRows
+		}
+		_, err = tx.Exec(ctx, `UPDATE api_keys SET active = FALSE WHERE user_id = $1 AND active`, id)
+		return err
+	})
+}
+
+func (r *Repository) ManagesProjects(ctx context.Context, id string) (bool, error) {
+	var manages bool
+	err := r.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM projects WHERE manager_id = $1 AND deleted_at IS NULL)`, id).Scan(&manages)
+	return manages, err
 }
 
 func (r *Repository) SetPassword(ctx context.Context, id string, hash string, mustChange bool) error {
-	return r.execOne(ctx, `UPDATE users SET password = $2, must_change_password = $3, updated_at = now() WHERE id = $1`, id, hash, mustChange)
+	return r.execOne(ctx, `UPDATE users SET password = $2, must_change_password = $3, updated_at = now() WHERE id = $1 AND deleted_at IS NULL`, id, hash, mustChange)
 }
 
 func (r *Repository) SetProfilePictureKey(ctx context.Context, id string, key string) error {
-	return r.execOne(ctx, `UPDATE users SET profile_picture_key = NULLIF($2, ''), updated_at = now() WHERE id = $1`, id, key)
+	return r.execOne(ctx, `UPDATE users SET profile_picture_key = NULLIF($2, ''), updated_at = now() WHERE id = $1 AND deleted_at IS NULL`, id, key)
 }
 
 // Runs a statement that must touch exactly one user.
@@ -127,7 +153,7 @@ func (r *Repository) execOne(ctx context.Context, query string, args ...any) err
 func (r *Repository) SetUserRoles(ctx context.Context, id string, roleIDs []string) error {
 	return pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
 		var locked string
-		if err := tx.QueryRow(ctx, `SELECT id::text FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&locked); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&locked); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM user_roles WHERE user_id = $1`, id); err != nil {
@@ -142,7 +168,7 @@ func (r *Repository) SetUserRoles(ctx context.Context, id string, roleIDs []stri
 }
 
 func (r *Repository) FindRoles(ctx context.Context, ids []string) ([]dtos.RoleRefDto, error) {
-	rows, err := r.db.Query(ctx, `SELECT id::text, name FROM roles WHERE id = ANY($1::uuid[]) ORDER BY name`, ids)
+	rows, err := r.db.Query(ctx, `SELECT id::text, name FROM roles WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL ORDER BY name`, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +183,7 @@ func (r *Repository) PermissionExists(ctx context.Context, id string) (bool, err
 
 func (r *Repository) ListGrants(ctx context.Context, userID string) ([]dtos.GrantDto, error) {
 	var found string
-	if err := r.db.QueryRow(ctx, `SELECT id::text FROM users WHERE id = $1`, userID).Scan(&found); err != nil {
+	if err := r.db.QueryRow(ctx, `SELECT id::text FROM users WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&found); err != nil {
 		return nil, err
 	}
 	rows, err := r.db.Query(ctx, `

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { DEFAULT_AVATAR_URL } from '../constants'
+import { useImage } from '../hooks/useFiles'
 
 type Props = {
   name: string
@@ -9,12 +10,16 @@ type Props = {
   decorative?: boolean
 }
 
-// Tries the user's picture, then the shared default picture, then the initial.
+// Tries the user's picture, then the shared default picture, then the
+// initial, which also stands in while a private picture loads.
 export default function Avatar({ name, src, size = 32, decorative = false }: Props) {
-  const sources = [src, DEFAULT_AVATAR_URL].filter((s, i, all): s is string => !!s && all.indexOf(s) === i)
-  const [failed, setFailed] = useState<{ for: string; count: number }>({ for: src ?? '', count: 0 })
-  const count = failed.for === (src ?? '') ? failed.count : 0
-  const current = sources[count]
+  const image = useImage(src)
+  const loading = !image.url && !image.failed
+  const sources = [image.url, DEFAULT_AVATAR_URL].filter((s, i, all): s is string => !!s && all.indexOf(s) === i)
+  const key = image.url ?? ''
+  const [broken, setBroken] = useState<{ for: string; count: number }>({ for: key, count: 0 })
+  const count = broken.for === key ? broken.count : 0
+  const current = loading ? undefined : sources[count]
   const style = { width: size, height: size, fontSize: Math.max(11, Math.round(size * 0.4)) }
 
   if (!current) {
@@ -32,7 +37,7 @@ export default function Avatar({ name, src, size = 32, decorative = false }: Pro
       alt={decorative ? '' : name}
       title={decorative ? undefined : name}
       referrerPolicy="no-referrer"
-      onError={() => setFailed({ for: src ?? '', count: count + 1 })}
+      onError={() => setBroken({ for: key, count: count + 1 })}
     />
   )
 }

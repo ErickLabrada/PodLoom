@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ApiError } from '../api/users'
 import Logo from '../components/Logo'
 import PasswordField from '../components/PasswordField'
+import { usePageTitle } from '../hooks/usePageTitle'
 import { hasErrors, passwordErrors, type PasswordErrors } from '../validation'
 
 type Props = {
@@ -14,6 +15,7 @@ type Props = {
 
 // Shown right after signing in with a password an admin generated.
 export default function ChangePasswordPage({ username, changePassword, onDone, onLogout, actions }: Props) {
+  usePageTitle('Set a new password')
   const [values, setValues] = useState({ current: '', next: '', confirm: '' })
   const [errors, setErrors] = useState<PasswordErrors>({})
   const [formError, setFormError] = useState('')

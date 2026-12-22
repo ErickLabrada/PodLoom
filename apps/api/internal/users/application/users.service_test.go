@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"regexp"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/bcrypt"
 
+	commonInterfaces "github.com/ErickLabrada/PodLoom/apps/api/internal/common/application/interfaces"
 	dtos "github.com/ErickLabrada/PodLoom/apps/api/internal/users/domain/dto"
 	input "github.com/ErickLabrada/PodLoom/apps/api/internal/users/domain/dto/input"
 )
@@ -44,6 +46,7 @@ type fakeRepo struct {
 	users   map[string]*dtos.UserDto
 	nextID  int
 	failSet bool
+	manages map[string]bool
 }
 
 func (f *fakeRepo) conflict(u dtos.UserDto) error {
@@ -117,6 +120,10 @@ func (f *fakeRepo) DeleteUser(_ context.Context, id string) error {
 	}
 	delete(f.users, id)
 	return nil
+}
+
+func (f *fakeRepo) ManagesProjects(_ context.Context, id string) (bool, error) {
+	return f.manages[id], nil
 }
 
 func (f *fakeRepo) SetPassword(_ context.Context, id string, hash string, mustChange bool) error {
@@ -236,11 +243,12 @@ func (f *fakeStorage) Delete(_ context.Context, key string) error {
 	return nil
 }
 
-func (f *fakeStorage) URL(key string) string {
-	if key == "" {
-		return ""
+func (f *fakeStorage) Get(_ context.Context, key string) (io.ReadCloser, error) {
+	obj, ok := f.objects[key]
+	if !ok {
+		return nil, commonInterfaces.ErrObjectNotFound
 	}
-	return "https://cdn.test/" + key
+	return io.NopCloser(bytes.NewReader(obj.data)), nil
 }
 
 type fakeCache struct {
@@ -403,7 +411,7 @@ func TestListUsersPagesAndBuildsAvatarUrls(t *testing.T) {
 	if page.Total != 2 || len(page.Users) != 2 || page.Limit != 50 || page.Offset != 0 {
 		t.Fatalf("page = %+v, want 2 users, default limit 50", page)
 	}
-	if page.Users[1].ProfilePictureUrl != "https://cdn.test/avatars/alice/a.png" {
+	if page.Users[1].ProfilePictureUrl != "/users/"+aliceID+"/avatar?v=a" {
 		t.Fatalf("avatar url = %q", page.Users[1].ProfilePictureUrl)
 	}
 	for _, u := range page.Users {
@@ -501,7 +509,7 @@ func TestUpdateMeValidates(t *testing.T) {
 
 // Delete
 
-func TestDeleteUserRemovesAvatarAndCachedAccess(t *testing.T) {
+func TestDeleteUserKeepsTheAvatarAndClearsCachedAccess(t *testing.T) {
 	f := newFixture(t)
 	f.repo.users[aliceID].ProfilePictureKey = "avatars/alice/a.png"
 	f.storage.objects["avatars/alice/a.png"] = storedObject{data: pngBytes}
@@ -512,8 +520,8 @@ func TestDeleteUserRemovesAvatarAndCachedAccess(t *testing.T) {
 	if _, ok := f.repo.users[aliceID]; ok {
 		t.Fatal("user still stored")
 	}
-	if _, ok := f.storage.objects["avatars/alice/a.png"]; ok {
-		t.Fatal("avatar still stored")
+	if _, ok := f.storage.objects["avatars/alice/a.png"]; !ok {
+		t.Fatal("a soft-deleted user keeps their files")
 	}
 	if len(f.cache.deleted) != 1 || f.cache.deleted[0] != aliceID {
 		t.Fatalf("cached access removed for %v, want [%s]", f.cache.deleted, aliceID)
@@ -528,6 +536,19 @@ func TestAdminCannotDeleteThemselves(t *testing.T) {
 	}
 	if _, ok := f.repo.users[adminID]; !ok {
 		t.Fatal("admin was deleted")
+	}
+}
+
+func TestDeleteUserNeedsTheirProjectsHandedOver(t *testing.T) {
+	f := newFixture(t)
+	f.repo.manages = map[string]bool{aliceID: true}
+
+	err := f.svc.DeleteUser(ctx, input.DeleteUserRequest{ID: aliceID, ActorID: adminID})
+	if !errors.Is(err, ErrManagesProjects) {
+		t.Fatalf("err = %v, want ErrManagesProjects", err)
+	}
+	if _, ok := f.repo.users[aliceID]; !ok || len(f.cache.deleted) != 0 {
+		t.Fatal("the manager was deleted")
 	}
 }
 
@@ -609,7 +630,7 @@ func TestUploadAvatarStoresTheImage(t *testing.T) {
 		if !ok || !bytes.Equal(obj.data, c.data) || obj.contentType != c.contentType {
 			t.Fatalf("%s: stored %+v under %q", name, obj, key)
 		}
-		if u.ProfilePictureUrl != "https://cdn.test/"+key {
+		if u.ProfilePictureUrl != "/users/"+aliceID+"/avatar?v="+strings.TrimSuffix(path.Base(key), c.ext) {
 			t.Fatalf("%s: url = %q", name, u.ProfilePictureUrl)
 		}
 	}
@@ -682,6 +703,34 @@ func TestUploadAvatarKeepsTheOldImageWhenSavingFails(t *testing.T) {
 	}
 	if _, ok := f.storage.objects[old]; !ok || len(f.storage.objects) != 1 {
 		t.Fatalf("objects = %v, want only the old avatar", f.storage.objects)
+	}
+}
+
+func TestGetAvatarReadsTheImage(t *testing.T) {
+	f := newFixture(t)
+	if _, err := upload(f, webpBytes); err != nil {
+		t.Fatal(err)
+	}
+
+	file, err := f.svc.GetAvatar(ctx, input.GetAvatarRequest{ID: aliceID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Body.Close()
+	data, _ := io.ReadAll(file.Body)
+	if !bytes.Equal(data, webpBytes) || file.ContentType != "image/webp" {
+		t.Fatalf("file = %q, %d bytes", file.ContentType, len(data))
+	}
+}
+
+func TestGetAvatarNotFound(t *testing.T) {
+	f := newFixture(t)
+	f.repo.users[adminID].ProfilePictureKey = "avatars/gone.png"
+
+	for name, id := range map[string]string{"no picture": aliceID, "file missing": adminID, "unknown user": otherID, "bad id": "x"} {
+		if _, err := f.svc.GetAvatar(ctx, input.GetAvatarRequest{ID: id}); !errors.Is(err, ErrAvatarNotFound) && !errors.Is(err, ErrUserNotFound) {
+			t.Errorf("%s: err = %v, want a not found error", name, err)
+		}
 	}
 }
 

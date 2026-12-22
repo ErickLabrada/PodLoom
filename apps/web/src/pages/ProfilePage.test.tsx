@@ -29,34 +29,46 @@ function setup(current: User = me) {
   return { api, onUserChange, user: userEvent.setup({ applyAccept: false }) }
 }
 
+const openEdit = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(await screen.findByRole('button', { name: 'Edit profile' }))
+  return within(screen.getByRole('dialog', { name: 'Edit profile' }))
+}
+const openPassword = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(await screen.findByRole('button', { name: 'Change password' }))
+  return within(screen.getByRole('dialog', { name: 'Change password' }))
+}
+
 const png = () => new File(['png-bytes'], 'me.png', { type: 'image/png' })
 
 describe('ProfilePage', () => {
-  it('shows who you are', async () => {
+  it('leads with who you are, and keeps the forms out of sight', async () => {
     setup()
-    expect(await screen.findByText('alice@podloom.com')).toBeInTheDocument()
-    expect(screen.getByText('Alice Liddell')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Alice Liddell' })).toBeInTheDocument()
+    for (const text of ['@alice', 'alice@podloom.com', 'Dev']) expect(screen.getByText(text)).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Current password')).not.toBeInTheDocument()
   })
 
   it('changes the username', async () => {
     const { api, onUserChange, user } = setup()
     api.updateMe.mockResolvedValue({ ...me, username: 'alice.l' })
-    const field = await screen.findByLabelText('Username')
+    const field = (await openEdit(user)).getByLabelText('Username')
     expect(field).toHaveValue('alice')
 
     await user.clear(field)
     await user.type(field, 'alice.l')
-    await user.click(screen.getByRole('button', { name: 'Save details' }))
+    await user.click(screen.getByRole('button', { name: 'Save profile' }))
 
     expect(api.updateMe).toHaveBeenCalledWith({ username: 'alice.l' })
     expect(onUserChange).toHaveBeenCalledWith({ ...me, username: 'alice.l' })
-    expect(await screen.findByText(/details saved/i)).toBeInTheDocument()
+    expect(await screen.findByText('Profile saved')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('changes the names', async () => {
     const { api, user } = setup()
     api.updateMe.mockResolvedValue({ ...me, names: 'Alicia', lastNames: 'Pleasance' })
-    const names = await screen.findByLabelText('First names')
+    const names = (await openEdit(user)).getByLabelText('First names')
     expect(names).toHaveValue('Alice')
     expect(screen.getByLabelText('Last names')).toHaveValue('Liddell')
 
@@ -64,7 +76,7 @@ describe('ProfilePage', () => {
     await user.type(names, 'Alicia')
     await user.clear(screen.getByLabelText('Last names'))
     await user.type(screen.getByLabelText('Last names'), 'Pleasance')
-    await user.click(screen.getByRole('button', { name: 'Save details' }))
+    await user.click(screen.getByRole('button', { name: 'Save profile' }))
 
     expect(api.updateMe).toHaveBeenCalledWith({ names: 'Alicia', lastNames: 'Pleasance' })
     expect(await screen.findByText('Alicia Pleasance')).toBeInTheDocument()
@@ -72,33 +84,46 @@ describe('ProfilePage', () => {
 
   it('checks the fields before sending', async () => {
     const { api, user } = setup()
-    const names = await screen.findByLabelText('First names')
+    const names = (await openEdit(user)).getByLabelText('First names')
 
     await user.clear(names)
-    await user.click(screen.getByRole('button', { name: 'Save details' }))
+    await user.click(screen.getByRole('button', { name: 'Save profile' }))
 
     expect(names).toHaveAccessibleDescription('Enter the first names.')
     expect(names).toHaveFocus()
     expect(api.updateMe).not.toHaveBeenCalled()
   })
 
-  it('says so when nothing changed', async () => {
+  it('just closes when nothing changed', async () => {
     const { api, user } = setup()
-    await screen.findByLabelText('Username')
-    await user.click(screen.getByRole('button', { name: 'Save details' }))
+    await openEdit(user)
+    await user.click(screen.getByRole('button', { name: 'Save profile' }))
 
     expect(api.updateMe).not.toHaveBeenCalled()
-    expect(screen.getByText(/nothing to save/i)).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('asks before closing with changes', async () => {
+    const { user } = setup()
+    const dialog = await openEdit(user)
+    await user.type(dialog.getByLabelText('Username'), '2')
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }))
+    await user.click(screen.getByRole('button', { name: 'Keep editing' }))
+    expect(dialog.getByLabelText('Username')).toHaveValue('alice2')
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }))
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByText('@alice')).toBeInTheDocument()
   })
 
   it('shows a taken username on the field', async () => {
     const { api, user } = setup()
     api.updateMe.mockRejectedValue(new ApiError(409, 'Username already taken'))
-    const field = await screen.findByLabelText('Username')
+    const field = (await openEdit(user)).getByLabelText('Username')
 
     await user.clear(field)
     await user.type(field, 'admin')
-    await user.click(screen.getByRole('button', { name: 'Save details' }))
+    await user.click(screen.getByRole('button', { name: 'Save profile' }))
 
     await waitFor(() => expect(field).toHaveAccessibleDescription('This username is taken.'))
   })
@@ -111,9 +136,9 @@ describe('unsaved changes', () => {
     return event.defaultPrevented
   }
 
-  it('warns before closing the tab while a section has unsaved changes', async () => {
+  it('warns before closing the tab while a form has unsaved changes', async () => {
     const { api, user } = setup()
-    const names = await screen.findByLabelText('First names')
+    const names = (await openEdit(user)).getByLabelText('First names')
     expect(beforeUnloadBlocked()).toBe(false)
 
     await user.type(names, 'x')
@@ -123,7 +148,8 @@ describe('unsaved changes', () => {
     await user.type(names, 'Alice')
     expect(beforeUnloadBlocked()).toBe(false)
 
-    await user.type(screen.getByLabelText('Current password'), 'secret')
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await user.type((await openPassword(user)).getByLabelText('Current password'), 'secret')
     expect(beforeUnloadBlocked()).toBe(true)
     expect(api.updateMe).not.toHaveBeenCalled()
   })
@@ -131,22 +157,23 @@ describe('unsaved changes', () => {
   it('is clean again after saving', async () => {
     const { api, user } = setup()
     api.updateMe.mockResolvedValue({ ...me, names: 'Alicia' })
-    const names = await screen.findByLabelText('First names')
+    const names = (await openEdit(user)).getByLabelText('First names')
     await user.clear(names)
     await user.type(names, 'Alicia')
-    await user.click(screen.getByRole('button', { name: 'Save details' }))
+    await user.click(screen.getByRole('button', { name: 'Save profile' }))
 
-    await screen.findByText(/details saved/i)
+    await screen.findByText('Profile saved')
     expect(beforeUnloadBlocked()).toBe(false)
   })
 })
 
 describe('changing the password', () => {
   async function fill(user: ReturnType<typeof userEvent.setup>, current: string, next: string, confirm: string) {
-    if (current) await user.type(await screen.findByLabelText('Current password'), current)
+    if (!screen.queryByRole('dialog')) await openPassword(user)
+    if (current) await user.type(screen.getByLabelText('Current password'), current)
     if (next) await user.type(screen.getByLabelText('New password'), next)
     if (confirm) await user.type(screen.getByLabelText('Confirm new password'), confirm)
-    await user.click(screen.getByRole('button', { name: 'Change password' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Change password' }))
   }
 
   it('checks the new password before sending', async () => {
@@ -170,18 +197,18 @@ describe('changing the password', () => {
     await waitFor(() => expect(screen.getByLabelText('Current password')).toHaveAccessibleDescription('Current password is incorrect'))
   })
 
-  it('changes it and clears the form', async () => {
+  it('changes it and closes the form', async () => {
     const { api, user } = setup()
     await fill(user, 'old-password', 'new-password', 'new-password')
 
     expect(api.changePassword).toHaveBeenCalledWith('old-password', 'new-password')
     expect(await screen.findByText(/password changed/i)).toBeInTheDocument()
-    expect(screen.getByLabelText('Current password')).toHaveValue('')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('can show the password while typing', async () => {
     const { user } = setup()
-    const field = await screen.findByLabelText('New password')
+    const field = (await openPassword(user)).getByLabelText('New password')
     expect(field).toHaveAttribute('type', 'password')
 
     await user.click(screen.getByRole('button', { name: 'Show new password' }))
@@ -192,7 +219,7 @@ describe('changing the password', () => {
 describe('profile picture', () => {
   it('rejects other file types before uploading', async () => {
     const { api, user } = setup()
-    await user.upload(await screen.findByLabelText(/choose a picture/i), new File(['gif'], 'a.gif', { type: 'image/gif' }))
+    await user.upload(await screen.findByLabelText(/change picture/i), new File(['gif'], 'a.gif', { type: 'image/gif' }))
 
     expect(screen.getByRole('alert')).toHaveTextContent('Choose a PNG, JPEG or WebP image.')
     expect(api.uploadAvatar).not.toHaveBeenCalled()
@@ -201,7 +228,7 @@ describe('profile picture', () => {
   it('rejects files over 2 MB', async () => {
     const { user } = setup()
     const big = new File([new Uint8Array(MAX_AVATAR_BYTES + 1)], 'big.png', { type: 'image/png' })
-    await user.upload(await screen.findByLabelText(/choose a picture/i), big)
+    await user.upload(await screen.findByLabelText(/change picture/i), big)
 
     expect(screen.getByRole('alert')).toHaveTextContent('Choose an image of 2 MB or less.')
   })
@@ -212,7 +239,7 @@ describe('profile picture', () => {
     api.uploadAvatar.mockResolvedValue(updated)
     const file = png()
 
-    await user.upload(await screen.findByLabelText(/choose a picture/i), file)
+    await user.upload(await screen.findByLabelText(/change picture/i), file)
     expect(screen.getByRole('img', { name: /preview/i })).toHaveAttribute('src', 'blob:preview')
     expect(api.uploadAvatar).not.toHaveBeenCalled()
 
@@ -225,7 +252,7 @@ describe('profile picture', () => {
 
   it('can cancel the chosen file', async () => {
     const { api, user } = setup()
-    await user.upload(await screen.findByLabelText(/choose a picture/i), png())
+    await user.upload(await screen.findByLabelText(/change picture/i), png())
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
 
     expect(screen.queryByRole('img', { name: /preview/i })).not.toBeInTheDocument()

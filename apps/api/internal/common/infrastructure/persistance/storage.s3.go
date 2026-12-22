@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"strings"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -19,15 +18,13 @@ type S3Config struct {
 	SecretKey string
 	Region    string
 	UseSSL    bool
-	PublicURL string
 }
 
 // S3StorageRepository works with any S3-compatible store (AWS S3, MinIO,
-// Cloudflare R2). Files must be publicly readable at PublicURL/<key>.
+// Cloudflare R2). Keep the bucket private: the API reads the files.
 type S3StorageRepository struct {
-	client    *minio.Client
-	bucket    string
-	publicURL string
+	client *minio.Client
+	bucket string
 }
 
 func NewS3StorageRepository(ctx context.Context, cfg S3Config) (*S3StorageRepository, error) {
@@ -48,16 +45,7 @@ func NewS3StorageRepository(ctx context.Context, cfg S3Config) (*S3StorageReposi
 		return nil, fmt.Errorf("s3 bucket %q does not exist", cfg.Bucket)
 	}
 
-	publicURL := strings.TrimRight(cfg.PublicURL, "/")
-	if publicURL == "" {
-		scheme := "http"
-		if cfg.UseSSL {
-			scheme = "https"
-		}
-		publicURL = fmt.Sprintf("%s://%s/%s", scheme, cfg.Endpoint, cfg.Bucket)
-	}
-
-	return &S3StorageRepository{client: client, bucket: cfg.Bucket, publicURL: publicURL}, nil
+	return &S3StorageRepository{client: client, bucket: cfg.Bucket}, nil
 }
 
 func (r *S3StorageRepository) Put(ctx context.Context, key string, body io.Reader, size int64, contentType string) error {
@@ -75,9 +63,21 @@ func (r *S3StorageRepository) Delete(ctx context.Context, key string) error {
 	return r.client.RemoveObject(ctx, r.bucket, key, minio.RemoveObjectOptions{})
 }
 
-func (r *S3StorageRepository) URL(key string) string {
-	if key == "" {
-		return ""
+func (r *S3StorageRepository) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	if err := interfaces.ValidateStorageKey(key); err != nil {
+		return nil, err
 	}
-	return r.publicURL + "/" + key
+	object, err := r.client.GetObject(ctx, r.bucket, key, minio.GetObjectOptions{})
+	if err != nil {
+		return nil, err
+	}
+	// GetObject only fails on the first read; ask now.
+	if _, err := object.Stat(); err != nil {
+		object.Close()
+		if minio.ToErrorResponse(err).Code == "NoSuchKey" {
+			return nil, interfaces.ErrObjectNotFound
+		}
+		return nil, err
+	}
+	return object, nil
 }

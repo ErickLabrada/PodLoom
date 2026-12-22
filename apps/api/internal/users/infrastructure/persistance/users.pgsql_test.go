@@ -204,7 +204,7 @@ func TestSetPasswordAndProfilePicture(t *testing.T) {
 	}
 }
 
-func TestDeleteUserCascades(t *testing.T) {
+func TestDeleteUserIsASoftDelete(t *testing.T) {
 	repo, pool := newTestRepository(t)
 	created, err := repo.CreateUser(ctx, newUser("del"))
 	if err != nil {
@@ -213,16 +213,112 @@ func TestDeleteUserCascades(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO user_roles (user_id, role_id) SELECT $1, id FROM roles WHERE name = 'Dev'`, created.ID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := pool.Exec(ctx, `INSERT INTO api_keys (user_id, hashed_key) VALUES ($1, 'it-users-del-key')`, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, before, _ := repo.ListUsers(ctx, 1, 0)
 
 	if err := repo.DeleteUser(ctx, created.ID); err != nil {
 		t.Fatal(err)
 	}
+
+	var deleted, keyActive bool
 	var roles int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM user_roles WHERE user_id = $1`, created.ID).Scan(&roles); err != nil || roles != 0 {
-		t.Fatalf("role rows left = %d, %v", roles, err)
+	err = pool.QueryRow(ctx, `
+	    SELECT deleted_at IS NOT NULL,
+	        (SELECT count(*) FROM user_roles WHERE user_id = u.id),
+	        (SELECT bool_or(active) FROM api_keys WHERE user_id = u.id)
+	    FROM users u WHERE id = $1`, created.ID).Scan(&deleted, &roles, &keyActive)
+	if err != nil || !deleted || roles != 1 || keyActive {
+		t.Fatalf("row kept as deleted = %v, role rows = %d, key active = %v, %v", deleted, roles, keyActive, err)
+	}
+
+	if _, total, _ := repo.ListUsers(ctx, 1, 0); total != before-1 {
+		t.Fatalf("total = %d, want %d", total, before-1)
+	}
+	all, _, _ := repo.ListUsers(ctx, 1000, 0)
+	for _, u := range all {
+		if u.ID == created.ID {
+			t.Fatal("a deleted user is still listed")
+		}
+	}
+
+	_, listErr := repo.ListGrants(ctx, created.ID)
+	_, updErr := repo.UpdateUser(ctx, *created)
+	_, getErr := repo.GetUser(ctx, created.ID)
+	for name, err := range map[string]error{
+		"get":          getErr,
+		"update":       updErr,
+		"grants":       listErr,
+		"delete again": repo.DeleteUser(ctx, created.ID),
+		"password":     repo.SetPassword(ctx, created.ID, "h", false),
+		"picture":      repo.SetProfilePictureKey(ctx, created.ID, "k"),
+		"roles":        repo.SetUserRoles(ctx, created.ID, nil),
+	} {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			t.Errorf("%s on a deleted user: err = %v, want pgx.ErrNoRows", name, err)
+		}
+	}
+
+	if _, err := repo.CreateUser(ctx, newUser("del")); err != nil {
+		t.Fatalf("the username and email of a deleted user can be used again: %v", err)
+	}
+}
+
+func TestUsersWhoManageAProjectCannotBeDeleted(t *testing.T) {
+	repo, pool := newTestRepository(t)
+	created, err := repo.CreateUser(ctx, newUser("mgr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projectID string
+	if err := pool.QueryRow(ctx, `INSERT INTO projects (title, manager_id) VALUES ('It users', $1) RETURNING id::text`, created.ID).Scan(&projectID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM projects WHERE id = $1`, projectID) })
+
+	if manages, err := repo.ManagesProjects(ctx, created.ID); err != nil || !manages {
+		t.Fatalf("manages = %v, %v", manages, err)
 	}
 	if err := repo.DeleteUser(ctx, created.ID); !errors.Is(err, pgx.ErrNoRows) {
-		t.Fatalf("second delete: err = %v, want pgx.ErrNoRows", err)
+		t.Fatalf("deleting a manager: err = %v, want pgx.ErrNoRows", err)
+	}
+
+	if _, err := pool.Exec(ctx, `UPDATE projects SET deleted_at = now() WHERE id = $1`, projectID); err != nil {
+		t.Fatal(err)
+	}
+	if manages, _ := repo.ManagesProjects(ctx, created.ID); manages {
+		t.Fatal("a deleted project still counts")
+	}
+	if err := repo.DeleteUser(ctx, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Projects hold their manager, so the cleanup needs it gone first.
+	if _, err := pool.Exec(ctx, `DELETE FROM projects WHERE id = $1`, projectID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeletedRolesAreHiddenFromUsers(t *testing.T) {
+	repo, pool := newTestRepository(t)
+	created, err := repo.CreateUser(ctx, newUser("gone-role"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roleID string
+	if err := pool.QueryRow(ctx, `INSERT INTO roles (name, deleted_at) VALUES ('it-users-gone', now()) RETURNING id::text`).Scan(&roleID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM roles WHERE id = $1`, roleID) })
+	if _, err := pool.Exec(ctx, `INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2)`, created.ID, roleID); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := repo.GetUser(ctx, created.ID); err != nil || len(got.Roles) != 0 {
+		t.Fatalf("got = %+v, %v", got, err)
+	}
+	if found, _ := repo.FindRoles(ctx, []string{roleID}); len(found) != 0 {
+		t.Fatalf("a deleted role can be assigned: %+v", found)
 	}
 }
 

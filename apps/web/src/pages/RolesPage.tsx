@@ -5,6 +5,7 @@ import Dialog from '../components/Dialog'
 import DiscardChangesDialog from '../components/DiscardChangesDialog'
 import Field from '../components/Field'
 import { EyeIcon, PencilIcon, PlusIcon, ShieldIcon, TrashIcon } from '../components/icons'
+import { useNotice } from '../hooks/useNotice'
 import { useUnsavedChanges } from '../hooks/useUnsavedChanges'
 
 type Props = {
@@ -15,16 +16,6 @@ type Props = {
 type DialogState = { kind: 'create' } | { kind: 'edit'; role: Role } | { kind: 'view'; role: Role } | { kind: 'delete'; role: Role } | null
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
-
-function useNotice() {
-  const [notice, setNotice] = useState('')
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(''), 4000)
-    return () => clearTimeout(t)
-  }, [notice])
-  return [notice, setNotice] as const
-}
 
 // Without permissions:read the full list can't be loaded; the permissions the
 // roles already use are the best available stand-in for viewing them.
@@ -120,11 +111,11 @@ export default function RolesPage({ api, permissions }: Props) {
             <thead>
               <tr>
                 <th scope="col">Role</th>
-                <th scope="col">Description</th>
+                <th scope="col" className="cell-wide">Description</th>
                 <th scope="col" className="cell-number">
                   Permissions
                 </th>
-                <th scope="col" className="cell-number">
+                <th scope="col" className="cell-number cell-wide">
                   Users
                 </th>
                 <th scope="col">
@@ -147,9 +138,9 @@ export default function RolesPage({ api, permissions }: Props) {
                         )}
                       </span>
                     </td>
-                    <td className="cell-muted">{r.description || <span className="sr-only">No description</span>}</td>
+                    <td className="cell-muted cell-wide">{r.description || <span className="sr-only">No description</span>}</td>
                     <td className="cell-number">{r.system ? 'All' : plural(r.permissions.length, 'permission')}</td>
-                    <td className="cell-number">{plural(r.userCount, 'user')}</td>
+                    <td className="cell-number cell-wide">{plural(r.userCount, 'user')}</td>
                     <td className="cell-actions">
                       <button
                         type="button"
@@ -213,10 +204,11 @@ export default function RolesPage({ api, permissions }: Props) {
           submitLabel="Save role"
           onClose={() => setDialog(null)}
           onSubmit={async (next, changed) => {
-            let saved = dialog.role
-            if (changed.details) saved = await api.update(saved.id, { name: next.name, description: next.description })
-            if (changed.permissions) saved = await api.setPermissions(saved.id, next.permissionIds)
-            replace({ ...saved, userCount: dialog.role.userCount })
+            // Each part has its own endpoint; show what was saved even if the
+            // other fails.
+            const { id, userCount } = dialog.role
+            if (changed.details) replace({ ...(await api.update(id, { name: next.name, description: next.description })), userCount })
+            if (changed.permissions) replace({ ...(await api.setPermissions(id, next.permissionIds)), userCount })
             setDialog(null)
             setNotice('Role saved')
           }}
@@ -347,7 +339,7 @@ function RoleDialog({
           />
           <Field
             id="role-description"
-            label="Description (optional)"
+            label={readOnly ? 'Description' : 'Description (optional)'}
             autoComplete="off"
             maxLength={200}
             value={details.description}

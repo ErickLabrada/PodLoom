@@ -17,6 +17,11 @@ export class ApiError extends Error {
   }
 }
 
+export const errorMessage = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Try again.')
+
+export const LINK_ERROR = 'Enter a full link starting with http:// or https://.'
+export const isLink = (text: string) => /^https?:\/\/[^\s/]+/i.test(text.trim())
+
 // The API answers errors with a short plain-text message.
 async function toError(res: Response): Promise<ApiError> {
   if (res.status >= 500) return new ApiError(res.status, 'Something went wrong on our side. Try again in a moment.')

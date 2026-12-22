@@ -147,7 +147,7 @@ describe('App: users page', () => {
     render(<App />)
     const user = userEvent.setup()
 
-    await user.click(await screen.findByRole('button', { name: 'Users' }))
+    await user.click(await screen.findByRole('link', { name: 'Users' }))
 
     const table = await screen.findByRole('table', { name: 'Users' })
     expect(within(table).getAllByRole('row')).toHaveLength(3)
@@ -174,7 +174,7 @@ describe('App: users page', () => {
     render(<App />)
     const user = userEvent.setup()
 
-    await user.click(await screen.findByRole('button', { name: 'Roles' }))
+    await user.click(await screen.findByRole('link', { name: 'Roles' }))
     expect(await screen.findByRole('table', { name: 'Roles' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 1, name: 'Roles' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/roles')
@@ -186,7 +186,7 @@ describe('App: users page', () => {
     render(<App />)
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Home' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Roles' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Roles' })).not.toBeInTheDocument()
     expect(window.location.pathname).toBe('/')
   })
 
@@ -210,11 +210,12 @@ describe('App: profile', () => {
     render(<App />)
     const user = userEvent.setup()
 
-    await user.click(await screen.findByRole('button', { name: /open your profile/i }))
+    await user.click(await screen.findByRole('link', { name: /open your profile/i }))
+    await user.click(await screen.findByRole('button', { name: 'Edit profile' }))
     const field = await screen.findByLabelText('Username')
     await user.clear(field)
     await user.type(field, 'developer')
-    await user.click(screen.getByRole('button', { name: 'Save details' }))
+    await user.click(screen.getByRole('button', { name: 'Save profile' }))
 
     const sidebar = screen.getByRole('complementary', { name: /sidebar/i })
     await waitFor(() => expect(within(sidebar).getByText('developer')).toBeInTheDocument())
@@ -235,6 +236,7 @@ describe('App: unsaved changes', () => {
   }
 
   async function makeChanges(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole('button', { name: 'Edit profile' }))
     const field = await screen.findByLabelText('Username')
     await user.type(field, '2')
     return field
@@ -244,12 +246,12 @@ describe('App: unsaved changes', () => {
     const { user } = signedInOnProfile()
     const field = await makeChanges(user)
 
-    await user.click(screen.getByRole('button', { name: 'Home' }))
+    await user.click(screen.getByRole('link', { name: 'Home' }))
     expect(screen.getByRole('dialog', { name: 'Discard changes?' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/profile')
 
     await user.click(screen.getByRole('button', { name: 'Keep editing' }))
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Discard changes?' })).not.toBeInTheDocument()
     expect(field).toHaveValue('dev2')
     expect(window.location.pathname).toBe('/profile')
   })
@@ -258,7 +260,7 @@ describe('App: unsaved changes', () => {
     const { user } = signedInOnProfile()
     await makeChanges(user)
 
-    await user.click(screen.getByRole('button', { name: 'Home' }))
+    await user.click(screen.getByRole('link', { name: 'Home' }))
     await user.click(screen.getByRole('button', { name: 'Discard changes' }))
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Home' })).toBeInTheDocument()
@@ -267,9 +269,9 @@ describe('App: unsaved changes', () => {
 
   it('does not ask when nothing changed', async () => {
     const { user } = signedInOnProfile()
-    await screen.findByLabelText('Username')
+    await screen.findByRole('button', { name: 'Edit profile' })
 
-    await user.click(screen.getByRole('button', { name: 'Home' }))
+    await user.click(screen.getByRole('link', { name: 'Home' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(window.location.pathname).toBe('/')
   })
@@ -303,5 +305,129 @@ describe('App: unsaved changes', () => {
     await user.click(screen.getByRole('button', { name: 'Discard changes' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Home' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/')
+  })
+})
+
+describe('App: projects', () => {
+  const pm = { ID: 'user-1', Username: 'dev', Names: 'Dev', LastNames: 'Lee', ProfilePictureUrl: '', CanManage: true }
+  const apollo = { ID: 'p1', Title: 'Apollo', Description: '', Manager: pm, Members: [], Documents: [], CanEdit: false, CanAdmin: false }
+  const card = { ID: 'c1', PublicID: 'WEB-1', Column: 'backlog', Title: 'Login', Category: 'Web', Type: 'task', Priority: 'medium', Labels: [], Assignees: [], BlockedBy: null }
+  const session = { ...sessionBody, Data: { ...sessionBody.Data, Permissions: ['projects:read'] } }
+  const api = () =>
+    mockApi({
+      '/auth/refresh': () => jsonResponse(200, session),
+      'GET /projects': () => jsonResponse(200, { Success: true, Msg: 'ok', Data: [apollo] }),
+      'GET /projects/p1': () => jsonResponse(200, { Success: true, Msg: 'ok', Data: apollo }),
+      'GET /projects/p1/cards': () => jsonResponse(200, { Success: true, Msg: 'ok', Data: { Cards: [card], CanEdit: false, CanMove: true } }),
+      'GET /projects/p1/cards/c1': () => jsonResponse(200, { Success: true, Msg: 'ok', Data: { ...card, CreatedBy: pm, CreatedAt: '2026-12-21T10:00:00Z', CanComment: true } }),
+    })
+
+  it('opens a project from the list, and back returns to it', async () => {
+    api()
+    render(<App />)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('link', { name: 'Projects' }))
+    await user.click(await screen.findByRole('link', { name: 'Apollo' }))
+
+    expect(await screen.findByRole('heading', { level: 2, name: 'Apollo' })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/projects/p1/board')
+    expect(await screen.findByRole('region', { name: 'Backlog, 1 card' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Projects' })).toHaveAttribute('aria-current', 'page')
+
+    act(() => {
+      window.history.replaceState(null, '', '/projects')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    expect(await screen.findByRole('table', { name: 'Projects' })).toBeInTheDocument()
+  })
+
+  it('opens a direct link to a project', async () => {
+    window.history.replaceState(null, '', '/projects/p1')
+    api()
+    render(<App />)
+    expect(await screen.findByRole('heading', { level: 2, name: 'Apollo' })).toBeInTheDocument()
+  })
+
+  it('switches between the board and the details', async () => {
+    window.history.replaceState(null, '', '/projects/p1/board')
+    api()
+    render(<App />)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Details' }))
+    expect(window.location.pathname).toBe('/projects/p1')
+    expect(screen.getByRole('heading', { name: 'People' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Board' }))
+    expect(window.location.pathname).toBe('/projects/p1/board')
+    expect(await screen.findByRole('link', { name: 'Login' })).toBeInTheDocument()
+  })
+
+  it('gives each card its own address, and asks before losing a comment', async () => {
+    window.history.replaceState(null, '', '/projects/p1/board')
+    api()
+    render(<App />)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('link', { name: 'Login' }))
+    expect(window.location.pathname).toBe('/projects/p1/cards/c1')
+    await user.type(await screen.findByLabelText('Add a comment'), 'Draft')
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    expect(window.location.pathname).toBe('/projects/p1/cards/c1')
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }))
+    expect(window.location.pathname).toBe('/projects/p1/board')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('opens a review from its list and by its address', async () => {
+    window.history.replaceState(null, '', '/reviews')
+    const review = { ID: 'r1', ProjectID: 'p1', ProjectTitle: 'Apollo', Card: { ID: 'c1', PublicID: 'WEB-1', Title: 'Login', Column: 'in_process' }, Reviewer: pm, RequestedBy: pm, Status: 'pending', Result: '', QuestionCount: 0, AnsweredCount: 0, CreatedAt: '', CompletedAt: null }
+    mockApi({
+      '/auth/refresh': () => jsonResponse(200, session),
+      'GET /reviews': () => jsonResponse(200, { Data: [review] }),
+      'GET /reviews/r1': () => jsonResponse(200, { Data: { ...review, Feedback: '', Sections: [], CanReview: false } }),
+      'GET /projects/p1/cards/c1': () => jsonResponse(404, {}),
+    })
+    render(<App />)
+    await userEvent.click(await screen.findByRole('link', { name: 'Login' }))
+    expect(window.location.pathname).toBe('/reviews/r1')
+    expect(await screen.findByRole('heading', { level: 2, name: 'Login' })).toBeInTheDocument()
+    // Without reviews of their own, there is no list to go back to.
+    expect(screen.queryByRole('button', { name: 'All reviews' })).not.toBeInTheDocument()
+  })
+
+  it('opens a direct link to a card', async () => {
+    window.history.replaceState(null, '', '/projects/p1/cards/c1')
+    api()
+    render(<App />)
+    expect(await screen.findByRole('dialog', { name: 'WEB-1 Login' })).toBeInTheDocument()
+  })
+
+  it('loads the profile picture with the access token', async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:me', revokeObjectURL: () => {} }))
+    const fetchMock = mockApi({
+      '/auth/refresh': () => jsonResponse(200, { ...session, Data: { ...session.Data, ProfilePictureUrl: '/users/user-1/avatar?v=a' } }),
+      'GET /users/user-1/avatar': () => new Response('png'),
+    })
+    render(<App />)
+    await waitFor(() => expect(screen.getByRole('img', { name: 'dev' })).toHaveAttribute('src', 'blob:me'))
+    const call = fetchMock.mock.calls.find(([url]) => url.includes('/avatar'))!
+    expect(new Headers(call[1]?.headers).get('Authorization')).toBe('Bearer jwt')
+  })
+
+  it('names the page in the tab and starts a new page at its title', async () => {
+    window.history.replaceState(null, '', '/')
+    mockApi({
+      '/auth/refresh': () => jsonResponse(200, { ...sessionBody, Data: { ...sessionBody.Data, Permissions: ['projects:read'] } }),
+      'GET /projects': () => jsonResponse(200, { Success: true, Data: [] }),
+    })
+    const user = userEvent.setup()
+    render(<App />)
+    const link = await screen.findByRole('link', { name: 'Projects' })
+    expect(document.title).toBe('Home · PodLoom')
+
+    document.documentElement.scrollTop = 300
+    await user.click(link)
+
+    expect(document.title).toBe('Projects · PodLoom')
+    expect(screen.getByRole('heading', { level: 1, name: 'Projects' })).toHaveFocus()
+    expect(document.documentElement.scrollTop).toBe(0)
   })
 })

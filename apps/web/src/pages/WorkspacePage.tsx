@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Session } from '../api/auth'
 import Avatar from '../components/Avatar'
-import { CloseIcon, FileTextIcon, GitPullRequestIcon, HouseIcon, LayoutGridIcon, LogOutIcon, MenuIcon, ShieldIcon, UsersIcon } from '../components/icons'
+import { CloseIcon, FileTextIcon, FolderKanbanIcon, GitPullRequestIcon, HouseIcon, LayoutGridIcon, LogOutIcon, MenuIcon, ShieldIcon, UsersIcon } from '../components/icons'
 import Logo from '../components/Logo'
-import { REPO_URL } from '../constants'
+import RouteLink from '../components/RouteLink'
 import { useMediaQuery } from '../hooks/useMediaQuery'
-import type { Page } from '../hooks/useRoute'
+import { usePageTitle } from '../hooks/usePageTitle'
+import { pagePath, type Page } from '../hooks/useRoute'
 
 export const SIDEBAR_STORAGE_KEY = 'podloom-sidebar'
 const NARROW_QUERY = '(max-width: 767px)'
@@ -15,19 +16,17 @@ type Props = {
   onLogout: () => Promise<void> | void
   actions?: ReactNode
   page?: Page
+  // What is open inside the page, such as a project.
+  openId?: string
   onNavigate?: (page: Page) => void
   children?: ReactNode
 }
 
-const titles: Record<Page, string> = { home: 'Home', users: 'Users', roles: 'Roles', profile: 'Profile' }
+const titles: Record<Page, string> = { home: 'Home', projects: 'Projects', reviews: 'Reviews', users: 'Users', roles: 'Roles', profile: 'Profile' }
 
-const upcoming = [
-  { label: 'Board', icon: <LayoutGridIcon size={16} /> },
-  { label: 'Docs', icon: <FileTextIcon size={16} /> },
-  { label: 'Reviews', icon: <GitPullRequestIcon size={16} /> },
-]
+const upcoming = [{ label: 'Docs', icon: <FileTextIcon size={16} /> }]
 
-export default function WorkspacePage({ session, onLogout, actions, page = 'home', onNavigate, children }: Props) {
+export default function WorkspacePage({ session, onLogout, actions, page = 'home', openId, onNavigate, children }: Props) {
   const narrow = useMediaQuery(NARROW_QUERY)
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(SIDEBAR_STORAGE_KEY) === 'collapsed')
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -35,6 +34,11 @@ export default function WorkspacePage({ session, onLogout, actions, page = 'home
   const openButton = useRef<HTMLButtonElement>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
   const wasOpen = useRef(false)
+  const main = useRef<HTMLElement>(null)
+  const title = useRef<HTMLHeadingElement>(null)
+  const place = `${page}/${openId ?? ''}`
+  const lastPlace = useRef(place)
+  usePageTitle(titles[page])
 
   const showSidebar = !narrow || drawerOpen
   const compact = !narrow && collapsed
@@ -64,12 +68,22 @@ export default function WorkspacePage({ session, onLogout, actions, page = 'home
     return () => document.removeEventListener('keydown', onKey)
   }, [drawerOpen])
 
+  // Keyboard and screen reader users continue at the new page, not at the
+  // link that opened it. After the drawer's effect, which focuses its button.
+  useEffect(() => {
+    if (lastPlace.current === place) return
+    lastPlace.current = place
+    title.current?.focus({ preventScroll: true })
+  }, [place])
+
   function go(next: Page) {
     setDrawerOpen(false)
     onNavigate?.(next)
   }
 
   const nav: { page: Page; label: string; icon: ReactNode }[] = [{ page: 'home', label: 'Home', icon: <HouseIcon size={16} /> }]
+  if (session.permissions.includes('projects:read')) nav.push({ page: 'projects', label: 'Projects', icon: <FolderKanbanIcon size={16} /> })
+  if (['projects:read', 'reviews:perform'].every((p) => session.permissions.includes(p))) nav.push({ page: 'reviews', label: 'Reviews', icon: <GitPullRequestIcon size={16} /> })
   if (session.permissions.includes('users:read')) nav.push({ page: 'users', label: 'Users', icon: <UsersIcon size={16} /> })
   if (session.permissions.includes('roles:read')) nav.push({ page: 'roles', label: 'Roles', icon: <ShieldIcon size={16} /> })
 
@@ -85,6 +99,18 @@ export default function WorkspacePage({ session, onLogout, actions, page = 'home
 
   return (
     <div className={`app-layout${compact ? ' is-collapsed' : ''}${narrow ? ' is-narrow' : ''}`}>
+      {!drawerOpen && (
+        <a
+          className="skip-link"
+          href="#main"
+          onClick={(e) => {
+            e.preventDefault()
+            main.current?.focus()
+          }}
+        >
+          Skip to content
+        </a>
+      )}
       {showSidebar && (
         <aside id="app-sidebar" className={`sidebar${narrow ? ' sidebar-drawer' : ''}`} aria-label="Sidebar">
           <div className="sidebar-head">
@@ -117,17 +143,17 @@ export default function WorkspacePage({ session, onLogout, actions, page = 'home
             <ul>
               {nav.map((item) => (
                 <li key={item.page}>
-                  <button
-                    type="button"
+                  <RouteLink
+                    href={pagePath(item.page)}
                     className={`nav-item${page === item.page ? ' is-active' : ''}`}
                     aria-current={page === item.page ? 'page' : undefined}
                     aria-label={compact ? item.label : undefined}
                     title={compact ? item.label : undefined}
-                    onClick={() => go(item.page)}
+                    onOpen={() => go(item.page)}
                   >
                     {item.icon}
                     {!compact && <span>{item.label}</span>}
-                  </button>
+                  </RouteLink>
                 </li>
               ))}
               {upcoming.map((item) => (
@@ -157,13 +183,13 @@ export default function WorkspacePage({ session, onLogout, actions, page = 'home
           <div className="sidebar-spacer" />
 
           <div className="sidebar-footer">
-            <button
-              type="button"
+            <RouteLink
+              href={pagePath('profile')}
               className={`sidebar-user${page === 'profile' ? ' is-active' : ''}`}
               aria-label="Open your profile"
               title="Your profile"
               aria-current={page === 'profile' ? 'page' : undefined}
-              onClick={() => go('profile')}
+              onOpen={() => go('profile')}
             >
               <Avatar key={session.profilePictureUrl} name={session.username} src={session.profilePictureUrl} />
               {!compact && (
@@ -172,7 +198,7 @@ export default function WorkspacePage({ session, onLogout, actions, page = 'home
                   <span className="sidebar-roles">{session.roles.length ? session.roles.join(', ') : 'No roles'}</span>
                 </div>
               )}
-            </button>
+            </RouteLink>
             <button type="button" className="icon-button icon-button-quiet" onClick={handleLogout} disabled={leaving} aria-label="Log out" title="Log out">
               <LogOutIcon size={16} />
             </button>
@@ -181,14 +207,14 @@ export default function WorkspacePage({ session, onLogout, actions, page = 'home
       )}
       {narrow && drawerOpen && <div className="sidebar-backdrop" data-testid="sidebar-backdrop" aria-hidden="true" onClick={() => setDrawerOpen(false)} />}
 
-      <main className="app-main" inert={narrow && drawerOpen}>
+      <main ref={main} id="main" tabIndex={-1} className="app-main" inert={narrow && drawerOpen}>
         <div className="app-topbar">
           {narrow && (
             <button ref={openButton} type="button" className="icon-button" aria-label="Open menu" aria-expanded={drawerOpen} aria-controls="app-sidebar" onClick={() => setDrawerOpen(true)}>
               <MenuIcon size={16} />
             </button>
           )}
-          <h1 className="page-title">{titles[page]}</h1>
+          <h1 ref={title} tabIndex={-1} className="page-title">{titles[page]}</h1>
           <div className="app-corner">{actions}</div>
         </div>
 
@@ -197,11 +223,20 @@ export default function WorkspacePage({ session, onLogout, actions, page = 'home
           <span className="empty-icon" aria-hidden="true">
             <LayoutGridIcon size={20} />
           </span>
-          <h2 id="empty-title">Nothing here yet</h2>
-          <p>Boards, docs and code reviews will show up here as they ship.</p>
-          <a className="text-link" href={REPO_URL} target="_blank" rel="noreferrer">
-            Follow progress on GitHub
-          </a>
+          {session.permissions.includes('projects:read') ? (
+            <>
+              <h2 id="empty-title">Start from a project</h2>
+              <p>Each project has its board, its documents and its people.</p>
+              <RouteLink className="button button-primary" href={pagePath('projects')} onOpen={() => go('projects')}>
+                Open projects
+              </RouteLink>
+            </>
+          ) : (
+            <>
+              <h2 id="empty-title">Nothing here yet</h2>
+              <p>Ask an Admin to give you access to your team's projects.</p>
+            </>
+          )}
         </section>
         )}
       </main>

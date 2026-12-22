@@ -105,6 +105,28 @@ func TestRoleLifecycle(t *testing.T) {
 	if _, err := repo.DeleteRole(ctx, created.ID); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("second delete: err = %v", err)
 	}
+	if _, err := repo.UpdateRole(ctx, created.ID, "Back", ""); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("updating a deleted role: err = %v", err)
+	}
+	if _, err := repo.SetRolePermissions(ctx, created.ID, ids); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("setting permissions of a deleted role: err = %v", err)
+	}
+	listed, _ = repo.ListRoles(ctx)
+	for _, r := range listed {
+		if r.ID == created.ID {
+			t.Fatal("a deleted role is still listed")
+		}
+	}
+
+	var kept bool
+	if err := db.QueryRow(ctx, "SELECT deleted_at IS NOT NULL FROM roles WHERE id = $1", created.ID).Scan(&kept); err != nil || !kept {
+		t.Fatalf("row kept as deleted = %v, %v", kept, err)
+	}
+	again, err := repo.CreateRole(ctx, "Integration Reviewers", "", nil)
+	if err != nil {
+		t.Fatalf("the name of a deleted role can be used again: %v", err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec(ctx, "DELETE FROM roles WHERE id = $1", again.ID) })
 }
 
 func isUnique(err error) bool {

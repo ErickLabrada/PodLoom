@@ -22,4 +22,11 @@ describe('theme', () => {
     expect(document.documentElement.dataset.theme).toBe('light')
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light')
   })
+
+  it('colours the browser bar like the page', () => {
+    document.head.innerHTML = '<meta name="theme-color" content="#000000">'
+    document.documentElement.style.setProperty('--color-background', '#f7f7fb')
+    applyTheme('light')
+    expect(document.querySelector('meta[name="theme-color"]')).toHaveAttribute('content', '#f7f7fb')
+  })
 })

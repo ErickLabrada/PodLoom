@@ -3,6 +3,7 @@ package users
 import (
 	"context"
 
+	commonDtos "github.com/ErickLabrada/PodLoom/apps/api/internal/common/domain/dto"
 	dtos "github.com/ErickLabrada/PodLoom/apps/api/internal/users/domain/dto"
 	input "github.com/ErickLabrada/PodLoom/apps/api/internal/users/domain/dto/input"
 )
@@ -20,5 +21,6 @@ type UsersInterface interface {
 	UpdateMe(ctx context.Context, req input.UpdateMeRequest) (*dtos.UserDto, error)
 	ChangePassword(ctx context.Context, req input.ChangePasswordRequest) error
 	UploadAvatar(ctx context.Context, req input.UploadAvatarRequest) (*dtos.UserDto, error)
+	GetAvatar(ctx context.Context, req input.GetAvatarRequest) (*commonDtos.FileDto, error)
 	DeleteAvatar(ctx context.Context, req input.DeleteAvatarRequest) (*dtos.UserDto, error)
 }

@@ -19,13 +19,14 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 
 const roleQuery = `
         SELECT r.id::text, r.name, r.description,
-            (SELECT count(*) FROM user_roles ur WHERE ur.role_id = r.id)::int,
+            (SELECT count(*) FROM user_roles ur JOIN users u ON u.id = ur.user_id WHERE ur.role_id = r.id AND u.deleted_at IS NULL)::int,
             COALESCE((
                 SELECT json_agg(json_build_object('ID', p.id, 'Name', p.name, 'Description', p.description) ORDER BY p.name)
                 FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id
                 WHERE rp.role_id = r.id
             ), '[]')
         FROM roles r
+        WHERE r.deleted_at IS NULL
     `
 
 func scanRole(row pgx.Row) (*dtos.RoleDto, error) {
@@ -51,7 +52,7 @@ func (r *Repository) ListRoles(ctx context.Context) ([]dtos.RoleDto, error) {
 }
 
 func (r *Repository) GetRole(ctx context.Context, id string) (*dtos.RoleDto, error) {
-	return scanRole(r.db.QueryRow(ctx, roleQuery+` WHERE r.id = $1`, id))
+	return scanRole(r.db.QueryRow(ctx, roleQuery+` AND r.id = $1`, id))
 }
 
 func (r *Repository) CreateRole(ctx context.Context, name, description string, permissionIDs []string) (*dtos.RoleDto, error) {
@@ -71,7 +72,7 @@ func (r *Repository) CreateRole(ctx context.Context, name, description string, p
 
 func (r *Repository) UpdateRole(ctx context.Context, id, name, description string) (*dtos.RoleDto, error) {
 	var updated string
-	err := r.db.QueryRow(ctx, `UPDATE roles SET name = $2, description = $3 WHERE id = $1 RETURNING id::text`, id, name, description).Scan(&updated)
+	err := r.db.QueryRow(ctx, `UPDATE roles SET name = $2, description = $3 WHERE id = $1 AND deleted_at IS NULL RETURNING id::text`, id, name, description).Scan(&updated)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +82,7 @@ func (r *Repository) UpdateRole(ctx context.Context, id, name, description strin
 func (r *Repository) SetRolePermissions(ctx context.Context, id string, permissionIDs []string) (*dtos.RoleDto, error) {
 	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
 		var locked string
-		if err := tx.QueryRow(ctx, `SELECT id::text FROM roles WHERE id = $1 FOR UPDATE`, id).Scan(&locked); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM roles WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&locked); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM role_permissions WHERE role_id = $1`, id); err != nil {
@@ -98,7 +99,10 @@ func (r *Repository) SetRolePermissions(ctx context.Context, id string, permissi
 func (r *Repository) DeleteRole(ctx context.Context, id string) ([]string, error) {
 	var affected []string
 	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT user_id::text FROM user_roles WHERE role_id = $1`, id)
+		rows, err := tx.Query(ctx, `
+            SELECT ur.user_id::text FROM user_roles ur JOIN users u ON u.id = ur.user_id
+            WHERE ur.role_id = $1 AND u.deleted_at IS NULL
+        `, id)
 		if err != nil {
 			return err
 		}
@@ -106,7 +110,7 @@ func (r *Repository) DeleteRole(ctx context.Context, id string) ([]string, error
 			return err
 		}
 		var deleted string
-		return tx.QueryRow(ctx, `DELETE FROM roles WHERE id = $1 RETURNING id::text`, id).Scan(&deleted)
+		return tx.QueryRow(ctx, `UPDATE roles SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL RETURNING id::text`, id).Scan(&deleted)
 	})
 	if err != nil {
 		return nil, err

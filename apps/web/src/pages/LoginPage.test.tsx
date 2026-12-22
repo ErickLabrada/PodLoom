@@ -43,6 +43,21 @@ describe('LoginPage', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/enter your email and password/i)
   })
 
+  it('puts the cursor in the field to fill in or correct', async () => {
+    const { user } = setup(vi.fn().mockRejectedValue(new AuthError('invalid-credentials')))
+
+    await user.click(screen.getByRole('button', { name: /sign in/i }))
+    expect(screen.getByLabelText(/email/i)).toHaveFocus()
+
+    await user.type(screen.getByLabelText(/email/i), 'dev@podloom.com')
+    await user.click(screen.getByRole('button', { name: /sign in/i }))
+    expect(screen.getByLabelText(/password/i)).toHaveFocus()
+
+    await user.keyboard('wrong{Enter}')
+    expect(await screen.findByText(/invalid email or password/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/password/i)).toHaveFocus()
+  })
+
   it('signs in with the entered credentials', async () => {
     const { login, onLogin, user } = setup()
 

@@ -4,6 +4,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"os"
 	"regexp"
 	"testing"
@@ -209,6 +210,39 @@ func TestSeededUsersAndRoles(t *testing.T) {
 		}
 		if u.Password == password {
 			t.Errorf("%s: password is stored in plain text", email)
+		}
+	}
+}
+
+func TestDeletedUsersAndRolesAreIgnored(t *testing.T) {
+	repo, ids := newTestRepository(t)
+	ctx := context.Background()
+	if err := repo.CreateApiKey(ctx, ids.user, "it-hash-deleted"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := repo.db.Exec(ctx, `UPDATE roles SET deleted_at = now() WHERE id = $1`, ids.dev); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := repo.GetUser(ctx, ids.user); err != nil || len(u.Roles) != 1 || u.Roles[0].ID != ids.review {
+		t.Fatalf("user = %+v, %v; want only the review role", u, err)
+	}
+	if _, err := repo.GetRole(ctx, ids.dev); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("deleted role: err = %v, want pgx.ErrNoRows", err)
+	}
+
+	if _, err := repo.db.Exec(ctx, `UPDATE users SET deleted_at = now() WHERE id = $1`, ids.user); err != nil {
+		t.Fatal(err)
+	}
+	_, byID := repo.GetUser(ctx, ids.user)
+	_, byEmail := repo.GetUserByEmail(ctx, "it.user@podloom.test")
+	_, byKey := repo.UseApiKey(ctx, "it-hash-deleted")
+	for name, err := range map[string]error{
+		"by id": byID, "by email": byEmail, "by key": byKey,
+		"new key": repo.CreateApiKey(ctx, ids.user, "it-hash-new"),
+	} {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			t.Errorf("%s: err = %v, want pgx.ErrNoRows", name, err)
 		}
 	}
 }

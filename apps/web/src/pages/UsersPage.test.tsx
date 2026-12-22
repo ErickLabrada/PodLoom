@@ -290,6 +290,25 @@ describe('UsersPage: access', () => {
     expect(await within(list).findByText('roles:read')).toBeInTheDocument()
   })
 
+  it('says on the field what is missing from a temporary permission', async () => {
+    const { user } = setup()
+    const dialog = await openAccess(user, 'alice')
+    const permission = await within(dialog).findByLabelText('Permission')
+    const expiry = within(dialog).getByLabelText('Expires')
+
+    await user.click(within(dialog).getByRole('button', { name: 'Grant' }))
+    expect(permission).toHaveAccessibleDescription('Choose a permission.')
+    expect(permission).toHaveFocus()
+    expect(expiry).not.toHaveAccessibleDescription()
+
+    await user.selectOptions(permission, 'p-roles:read')
+    fireEvent.change(expiry, { target: { value: '2020-01-01T10:00' } })
+    await user.click(within(dialog).getByRole('button', { name: 'Grant' }))
+    expect(expiry).toHaveAccessibleDescription('Choose a time in the future.')
+    expect(expiry).toHaveFocus()
+    expect(permission).not.toHaveAccessibleDescription()
+  })
+
   it('revokes a temporary permission', async () => {
     const grant = { permissionId: 'p-users:read', name: 'users:read', expiresAt: '2099-01-01T10:00:00Z' }
     const { api, user } = setup({ users: [admin, { ...alice, grants: [grant] }, bob] })

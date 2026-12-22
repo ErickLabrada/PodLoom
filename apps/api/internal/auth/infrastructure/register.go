@@ -19,5 +19,5 @@ func Register(c *infrastructure.Container) (string, http.Handler) {
 func NewAuthService(c *infrastructure.Container) interfaces.AuthInterface {
 	repo := repository.NewRepository(c.Db)
 	cache := repository.NewCacheRepository(c.Cache)
-	return service.NewService(c.Config.JwtSecret, c.Config.AccessTokenTTL, c.Config.RefreshTokenTTL, c.Config.PermissionCacheGrace, repo, cache, c.Storage)
+	return service.NewService(c.Config.JwtSecret, c.Config.AccessTokenTTL, c.Config.RefreshTokenTTL, c.Config.PermissionCacheGrace, repo, cache)
 }

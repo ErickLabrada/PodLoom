@@ -7,6 +7,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
+    // readability.test.ts reads the stylesheet; Vitest empties CSS otherwise.
+    css: { include: [/index\.css/] },
     restoreMocks: true,
     unstubGlobals: true,
   },

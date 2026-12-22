@@ -92,6 +92,8 @@ describe('RolesPage', () => {
     await user.click(screen.getByRole('button', { name: 'View Admin' }))
     const dialog = screen.getByRole('dialog', { name: 'Admin' })
     expect(within(dialog).getByText(/always has every permission/i)).toBeInTheDocument()
+    expect(within(dialog).getByRole('heading', { name: 'Admin' })).toHaveFocus()
+    expect(within(dialog).getByLabelText('Description')).toHaveValue('Full access')
     for (const box of within(dialog).getAllByRole('checkbox')) {
       expect(box).toBeChecked()
       expect(box).toBeDisabled()
@@ -165,6 +167,21 @@ describe('RolesPage', () => {
     await user.click(within(again).getByRole('button', { name: 'Save role' }))
     expect(api.update).toHaveBeenCalledWith('r-dev', { name: 'Dev', description: 'Engineers' })
     expect(api.setPermissions).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows what was saved when only the permissions fail', async () => {
+    const { api, user } = setup()
+    await rows()
+    api.setPermissions.mockRejectedValueOnce(new ApiError(400, 'Unknown permission'))
+    await user.click(screen.getByRole('button', { name: 'Edit Dev' }))
+    const dialog = screen.getByRole('dialog', { name: 'Edit Dev' })
+    await user.type(within(dialog).getByLabelText('Name'), 'eloper')
+    await user.click(within(dialog).getByRole('checkbox', { name: /roles:read/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Save role' }))
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Unknown permission')
+    expect(screen.getByRole('cell', { name: 'Developer', hidden: true })).toBeInTheDocument()
+    expect(screen.getByRole('cell', { name: '2 users', hidden: true })).toBeInTheDocument()
   })
 
   it('asks before closing a dialog with unsaved changes', async () => {

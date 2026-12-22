@@ -21,14 +21,15 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 const selectUser = `
         SELECT id::text, username, email, password, names, last_names, COALESCE(profile_picture_key, ''), must_change_password
         FROM users
+        WHERE deleted_at IS NULL
     `
 
 func (r *Repository) GetUserByEmail(ctx context.Context, email string) (*dtos.UserDto, error) {
-	return r.getUser(ctx, selectUser+`WHERE lower(email) = lower($1)`, email)
+	return r.getUser(ctx, selectUser+`AND lower(email) = lower($1)`, email)
 }
 
 func (r *Repository) GetUser(ctx context.Context, id string) (*dtos.UserDto, error) {
-	return r.getUser(ctx, selectUser+`WHERE id = $1`, id)
+	return r.getUser(ctx, selectUser+`AND id = $1`, id)
 }
 
 func (r *Repository) getUser(ctx context.Context, query string, arg string) (*dtos.UserDto, error) {
@@ -44,7 +45,7 @@ func (r *Repository) getUser(ctx context.Context, query string, arg string) (*dt
 	rows, err := r.db.Query(ctx, `
         SELECT r.id::text, r.name
         FROM user_roles ur JOIN roles r ON r.id = ur.role_id
-        WHERE ur.user_id = $1
+        WHERE ur.user_id = $1 AND r.deleted_at IS NULL
         ORDER BY r.name
     `, u.ID)
 	if err != nil {
@@ -84,7 +85,7 @@ func (r *Repository) GetRole(ctx context.Context, id string) (*dtos.Role, error)
 	var role dtos.Role
 
 	err := r.db.QueryRow(ctx, `
-        SELECT id::text, name FROM roles WHERE id = $1
+        SELECT id::text, name FROM roles WHERE id = $1 AND deleted_at IS NULL
     `, id).Scan(&role.ID, &role.Name)
 	if err != nil {
 		return nil, err
